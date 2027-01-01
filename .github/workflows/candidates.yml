@@ -25,4 +25,4 @@ jobs:
         run: |
           gh release view candidates >/dev/null 2>&1 || gh release create candidates --title "Background candidates" --latest=false --notes "Review sheets for new live backgrounds."
           gh release view candidates --json assets --jq '.assets[].name' | while read -r n; do gh release delete-asset candidates "$n" -y; done
-          gh release upload candidates work/sheet*.jpg work/candidates.json --clobber
+          gh release upload candidates work/sheet*.jpg work/still-*.jpg work/candidates.json --clobber

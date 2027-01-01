@@ -20,6 +20,8 @@ for line in open('tools/candidates.txt'):
         fn = f'work/{vid}_{i}.png'
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', str(dur * f), '-i', out, '-frames:v', '1', '-vf', 'scale=384:216', fn])
         frames.append(fn)
+    # a sharp still (up to 1440 px tall) for mockups
+    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', str(dur * 0.4), '-i', out, '-frames:v', '1', '-vf', "scale=-2:'min(1440,ih)'", '-q:v', '3', f'work/still-{vid}.jpg'])
     # motion: mean abs difference between frames 1s apart (time-lapses / shaky clips score high)
     a, b = 'work/m0.png', 'work/m1.png'
     subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', str(dur * 0.5), '-i', out, '-frames:v', '1', '-vf', 'scale=160:90,format=gray', a])
