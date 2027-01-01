@@ -3,7 +3,7 @@ name: Build Hearth TV
 on:
   push:
     branches: [main, preview]
-    paths-ignore: [backgrounds.json, channels.json, README.md, tools/candidates.txt, tools/candidates.py, tools/logos.py, tools/mono.py, tools/guide_mirror.py, tools/make_loop.sh, logos/**, .github/workflows/backgrounds.yml, .github/workflows/logos.yml, .github/workflows/candidates.yml, .github/workflows/guide.yml]
+    paths-ignore: [.github/workflows/build.yml, backgrounds.json, scenes.json, tools/make_scene.sh, tools/vale_*.py, .github/workflows/scenes.yml, .github/workflows/vale-coverage.yml, channels.json, README.md, tools/candidates.txt, tools/candidates.py, tools/logos.py, tools/mono.py, tools/guide_mirror.py, tools/make_loop.sh, logos/**, .github/workflows/backgrounds.yml, .github/workflows/logos.yml, .github/workflows/candidates.yml, .github/workflows/guide.yml]
   workflow_dispatch:
 
 permissions:

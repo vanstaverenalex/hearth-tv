@@ -1,0 +1,24 @@
+{
+ "_about": "Moving scenes for the Vale home screen's right-hand panel. The 'Build scenes' action crops each source to the panel's shape (1392x2160, true 4K detail), makes a slow seamless loop, and uploads <id>.mp4 plus <id>.jpg (its first frame) to the 'scenes' release. cx/cy = where to crop (0..1). Bump v to re-encode. All sources are free under the Pexels license.",
+ "release": "https://github.com/vanstaverenalex/hearth-tv/releases/download/scenes/",
+ "scenes": [
+  {"id": "app-green",  "v": 1, "px": 35176270, "cx": 0.5,  "cy": 0.3},
+  {"id": "app-blue",   "v": 1, "px": 8207246,  "cx": 0.5,  "cy": 0.5},
+  {"id": "app-red",    "v": 1, "px": 10867119, "cx": 0.78, "cy": 0.5},
+  {"id": "app-purple", "v": 1, "px": 35058277, "cx": 0.5,  "cy": 0.5},
+  {"id": "app-lava",   "v": 1, "px": 13438864, "cx": 0.42, "cy": 0.5},
+  {"id": "app-sky",    "v": 1, "px": 37952129, "cx": 0.5,  "cy": 0.55},
+  {"id": "clouds-at-dusk",         "v": 1, "px": 2314125,  "cx": 0.40, "cy": 0.5, "use": "home-dark"},
+  {"id": "mist-over-hills",        "v": 1, "px": 28303673, "cx": 0.50, "cy": 0.5, "use": "home-dark"},
+  {"id": "mountain-sea-of-clouds", "v": 1, "px": 5903753,  "cx": 0.55, "cy": 0.5, "use": "home-dark"},
+  {"id": "snowy-range",            "v": 1, "px": 28891517, "cx": 0.50, "cy": 0.5, "use": "home-dark", "place": "Dolomites, Italy"},
+  {"id": "sea-of-clouds",          "v": 1, "px": 5721853,  "cx": 0.52, "cy": 0.5, "use": "vale-dark"},
+  {"id": "mountain-lake-calm",     "v": 1, "px": 39827348, "cx": 0.42, "cy": 0.5, "use": "home-light", "place": "Alps, Austria"},
+  {"id": "alpine-lake-valley",     "v": 1, "px": 34623325, "cx": 0.50, "cy": 0.5, "use": "home-light", "place": "Swiss Alps, Switzerland"},
+  {"id": "swiss-alps-lake",        "v": 1, "px": 32873553, "cx": 0.50, "cy": 0.5, "use": "home-light", "place": "Swiss Alps, Switzerland"},
+  {"id": "snowy-alps",             "v": 1, "px": 34765999, "cx": 0.50, "cy": 0.5, "use": "home-light", "place": "Zermatt, Switzerland"},
+  {"id": "white-cliffs",           "v": 1, "px": 29779432, "cx": 0.60, "cy": 0.5, "use": "home-light", "place": "Chalk cliffs, southern England"},
+  {"id": "forest-lake-autumn",     "v": 1, "px": 40348503, "cx": 0.50, "cy": 0.5, "use": "home-light"},
+  {"id": "clouds-over-ridge",      "v": 1, "px": 12078525, "cx": 0.62, "cy": 0.5, "use": "vale-light", "place": "Carpathian Mountains"}
+ ]
+}

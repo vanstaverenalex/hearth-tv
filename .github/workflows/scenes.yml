@@ -1,0 +1,47 @@
+name: Build scenes
+on:
+  push:
+    branches: [main]
+    paths: [scenes.json, tools/make_scene.sh, .github/workflows/scenes.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: scenes
+  cancel-in-progress: false
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      todo: ${{ steps.t.outputs.todo }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: t
+        run: |
+          gh release view scenes >/dev/null 2>&1 || gh release create scenes --title "Vale scenes" --latest=false --notes "Seamless 4K loops made from free Pexels clips (pexels.com/license). Built from scenes.json."
+          have=$(gh release view scenes --json assets --jq '.assets[].name' || true)
+          todo=$(jq -c '.scenes[]' scenes.json | while read -r s; do m="$(echo "$s" | jq -r '"\(.id).v\(.v)"')"; echo "$have" | grep -qx "$m" || echo "$s"; done | jq -cs .)
+          echo "todo=$todo" >> "$GITHUB_OUTPUT"; echo "$todo"
+  make:
+    needs: list
+    if: needs.list.outputs.todo != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: ${{ fromJson(needs.list.outputs.todo) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ID: ${{ matrix.scene.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: |
+          curl -fsSL --retry 3 -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' -o src.mp4 "https://www.pexels.com/download/video/${{ matrix.scene.px }}/"
+          tools/make_scene.sh src.mp4 "$ID.mp4" ${{ matrix.scene.cx }} ${{ matrix.scene.cy }}
+          ffmpeg -nostdin -v error -y -i "$ID.mp4" -frames:v 1 -vf scale=696:1080:flags=lanczos -q:v 3 "$ID.jpg"
+          echo ok > "$ID.v${{ matrix.scene.v }}"
+          for t in 1 2 3; do gh release upload scenes "$ID.mp4" "$ID.jpg" "$ID.v${{ matrix.scene.v }}" --clobber && break; sleep 8; done
