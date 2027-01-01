@@ -1,0 +1,326 @@
+package com.vanstaveren.hearthtv
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Vale's brain. Everything here runs on the TV: no account, no key, nothing leaves the house.
+ * It works out what was meant (loosely, typos included), answers from what the TV already knows
+ * (installed apps, the forecast, the live guide), and says so plainly when it doesn't know.
+ */
+class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
+
+    sealed class Act {
+        class Open(val pkg: String) : Act()
+        class Watch(val channelId: String) : Act()
+        class Ask(val text: String) : Act()
+        class Mode(val mode: String) : Act()
+        object NextScene : Act()
+        object Guide : Act()
+        object Settings : Act()
+        object None : Act()
+    }
+
+    class Item(val title: String, val sub: String = "", val meta: String = "", val act: Act = Act.None)
+
+    /** [auto] is done straight away, after the reply has been shown for a moment. */
+    class Answer(val say: String, val items: List<Item> = emptyList(), val hint: String = ASK, val auto: Act? = null)
+
+    class World(val apps: List<AppEntry>, val weather: WeatherNow?, val lineup: Guide.Lineup?, val favorites: Set<String> = emptySet())
+
+    private var last: Answer? = null
+
+    fun hello(w: World): Answer {
+        val items = ArrayList<Item>()
+        items += Item("What's on right now?", act = Act.Ask("What's on right now?"))
+        items += Item("What's the weather?", act = Act.Ask("What's the weather?"))
+        w.apps.firstOrNull { it.pkg == "com.hulu.plus" }?.let { items += Item("Open ${it.label}", act = Act.Ask("Open ${it.label}")) }
+        items += Item("Is there a game on?", act = Act.Ask("Is there a game on?"))
+        return Answer("What are you in the mood for?", items.take(4))
+    }
+
+    fun ask(raw: String, w: World): Answer = answer(raw, w).also { last = it }
+
+    // ------------------------------------------------------------------ understanding
+
+    private fun answer(raw: String, w: World): Answer {
+        val q = clean(raw)
+        val words = q.split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return hello(w)
+        fun has(vararg any: String) = any.any { k -> if (' ' in k) k in q else words.any { close(it, k) } }
+
+        // "the second one", "number 3", "first"
+        pick(words)?.let { i ->
+            val it = last?.items?.getOrNull(if (i < 0) (last?.items?.size ?: 0) - 1 else i)
+            if (it != null && it.act != Act.None) return follow(it, w)
+        }
+
+        if (words.size <= 3 && has("thanks", "thank", "thx")) return Answer("Anytime.", hello(w).items)
+        if (words.size <= 3 && has("hi", "hello", "hey", "howdy")) return Answer("Hi there. What can I find for you?", hello(w).items)
+        if (has("what can you do", "help me", "how do you work") || q == "help")
+            return Answer("I can open apps, check the weather, and find what's on live TV.", hello(w).items)
+
+        if (has("dark mode", "night mode", "dark theme") || (has("dark") && has("switch", "turn", "make", "go"))) return Answer("Switching to dark.", auto = Act.Mode("dark"))
+        if (has("light mode", "day mode", "light theme") || (words.contains("light") && has("switch", "turn", "make", "go"))) return Answer("Switching to light.", auto = Act.Mode("light"))
+        if (has("background", "wallpaper", "scenery") || (has("scene") && has("next", "change", "new", "different"))) return Answer("Here's a new one.", auto = Act.NextScene)
+        if (q in setOf("settings", "open settings", "go to settings")) return Answer("Opening settings.", auto = Act.Settings)
+        if (has("open the guide", "tv guide", "live guide", "show me the guide", "channel guide") || q == "guide") return Answer("Opening Live TV.", auto = Act.Guide)
+
+        if (has("what time", "the time") && !has("on")) return Answer("It's ${time(now())}.", hello(w).items)
+        if (has("what day", "what is today", "todays date", "what date")) return Answer("It's ${SimpleDateFormat("EEEE, MMMM d", Locale.US).format(Date(now()))}.", hello(w).items)
+
+        // "the weather channel" is a channel, not a forecast
+        if (!q.contains("weather channel") && (has("weather", "forecast", "temperature", "umbrella", "jacket", "snowing", "raining", "snow", "outside", "degrees", "windy", "sunny", "storm") ||
+                words.any { it in setOf("rain", "cold", "hot", "warm", "temp", "coat", "freezing") } && !has("movie", "show", "episode")))
+            return weather(words, w)
+
+        val verb = words.any { it in OPEN_WORDS }
+        val rest = words.dropWhile { it in LEAD_WORDS }.filter { it !in FILLER }
+        val asksWhatsOn = has("whats on", "what is on", "anything on", "anything good", "on now", "on right now", "on tonight", "playing now", "on tv", "live tv", "what else is on")
+
+        // A channel or an app by name
+        val ch = channel(rest, w)
+        val app = app(rest, w)
+        if (ch != null && (asksWhatsOn || has("whats on", "on later", "next", "schedule"))) return channelNow(ch, w)
+        if (app != null && !asksWhatsOn && (verb || rest.size <= 3) && (ch == null || score(rest, app.label) >= score(rest, ch.name)))
+            return Answer("Opening ${app.label}.", auto = Act.Open(app.pkg))
+        if (ch != null && !asksWhatsOn && (verb || rest.size <= 3)) return Answer("Putting on ${ch.name}.", auto = Act.Watch(ch.id))
+
+        // A show by name, if it's in today's guide
+        if (!asksWhatsOn || rest.size >= 2) show(rest, w)?.let { return it }
+
+        // Live TV by kind
+        val later = has("tonight", "later", "this evening") && !has("now")
+        if (has("game", "games", "sports", "football", "basketball", "hockey", "baseball", "soccer", "golf", "nfl", "nba", "nhl", "mlb")) return sports(words, later, w)
+        if (has("movie", "movies", "film", "films")) return movies(w)
+        if (has("news", "headlines")) return kind("news", "Here's the news on now.", "There's no news on your channels right now.", w)
+        if (has("kids", "kid", "cartoon", "cartoons", "children", "toddler")) return kind("kids", "These are on for the kids now.", "Nothing for the kids is on right now.", w)
+        if (has("cooking", "food", "house", "hgtv", "home improvement")) return kind("lifestyle", "Home and food shows on now.", "No home or food shows are on right now.", w)
+        if (has("documentary", "documentaries", "nature", "history", "science")) return kind("docs", "Here are some real-life ones on now.", "No documentaries are on right now.", w)
+        if (asksWhatsOn || has("bored", "something to watch", "watch something", "recommend", "suggest", "surprise")) return whatsOn(later, w)
+
+        if (verb && rest.isNotEmpty()) return Answer("I couldn't find \u201c${rest.joinToString(" ")}\u201d in your apps or on live TV today.", hello(w).items)
+        return Answer("I'm not sure what you mean. Try one of these, or say it another way.", hello(w).items)
+    }
+
+    private fun follow(it: Item, w: World): Answer = when (val a = it.act) {
+        is Act.Ask -> answer(a.text, w)
+        is Act.Watch -> Answer("Putting on ${it.title}.", auto = a)
+        is Act.Open -> Answer("Opening ${it.title}.", auto = a)
+        else -> Answer("Done.", auto = a)
+    }
+
+    private fun pick(words: List<String>): Int? {
+        if (words.size > 5) return null
+        if (words.none { it in setOf("one", "number", "first", "second", "third", "fourth", "last", "that", "1", "2", "3", "4") }) return null
+        if (words.any { it in setOf("show", "channel", "app", "on", "fox") }) return null
+        return when {
+            words.any { it == "first" || it == "1" } -> 0
+            words.any { it == "second" || it == "2" } -> 1
+            words.any { it == "third" || it == "3" } -> 2
+            words.any { it == "fourth" || it == "4" } -> 3
+            words.any { it == "last" } -> -1
+            else -> null
+        }
+    }
+
+    // ------------------------------------------------------------------ weather
+
+    private fun weather(words: List<String>, w: World): Answer {
+        val n = w.weather ?: return Answer("I can't reach the forecast right now. Try again in a minute.", hello(w).items)
+        val days = n.days
+        fun item(d: WeatherNow.Day, i: Int) = Item(when (i) { 0 -> "Today"; 1 -> "Tomorrow"; else -> d.name },
+            Weather.words(d.code) + if (d.snowInches >= 0.5) ", about ${inches(d.snowInches)} of snow" else if (d.rainChance >= 30) ", ${d.rainChance}% chance of rain or snow" else "",
+            "${d.high}\u00b0 / ${d.low}\u00b0")
+        val later = "Try \u201cwill it snow tomorrow?\u201d"
+
+        // One day by name
+        val named = days.indexOfFirst { d -> words.any { close(it, d.name.lowercase(Locale.US)) } }
+        val at = when { words.any { close(it, "tomorrow") } -> 1; named >= 0 -> named; else -> -1 }
+        if (at in days.indices && at > 0) {
+            val d = days[at]; val name = if (at == 1) "Tomorrow" else d.name
+            return Answer("$name: ${sky(d)}, with a high of ${d.high}\u00b0 and a low of ${d.low}\u00b0.", days.withIndex().drop(at).take(3).map { item(it.value, it.index) }, "Ask Vale anything")
+        }
+        if (words.any { close(it, "weekend") } && days.isNotEmpty()) {
+            val wk = days.withIndex().filter { it.value.name == "Saturday" || it.value.name == "Sunday" }.take(2)
+            if (wk.isNotEmpty()) return Answer("Here's the weekend.", wk.map { item(it.value, it.index) }, later)
+        }
+        val sky = Weather.words(n.code).lowercase(Locale.US)
+        val first = "It's ${n.temp}\u00b0" + if (sky.isNotEmpty()) " and " + when (sky) { "snow" -> "snowing"; "rain" -> "raining"; "heavy snow" -> "snowing hard"; "heavy rain" -> "raining hard"; "drizzle" -> "drizzling"; "fog" -> "foggy"; "thunderstorms" -> "storming"; else -> sky } else ""
+        val second = when {
+            n.low <= n.temp - 8 && n.low <= 25 -> " It drops to ${n.low}\u00b0 tonight, so bundle up."
+            n.low <= n.temp - 5 -> " It gets down to ${n.low}\u00b0 later."
+            n.high >= n.temp + 5 -> " It's heading up to ${n.high}\u00b0."
+            else -> ""
+        }
+        return Answer("$first.$second", days.withIndex().take(3).map { item(it.value, it.index) }, later)
+    }
+
+    private fun sky(d: WeatherNow.Day): String {
+        val s = Weather.words(d.code).lowercase(Locale.US)
+        return if (d.snowInches >= 0.5) "$s, around ${inches(d.snowInches)}" else s
+    }
+    private fun inches(v: Double): String { val r = maxOf(1, Math.round(v).toInt()); return "$r inch${if (r == 1) "" else "es"}" }
+
+    // ------------------------------------------------------------------ live tv
+
+    private fun noGuide(w: World) = Answer("The TV listings are still loading. Give me a few seconds and ask again.", hello(w).items)
+
+    private fun airing(w: World, c: Guide.Channel, t: Long = now()) = w.lineup?.programs?.get(c.id)?.firstOrNull { t >= it.start && t < it.end }
+
+    private fun live(c: Guide.Channel, p: Guide.Program): Item {
+        val t = now()
+        val left = ((p.end - t) / 60_000).toInt()
+        val whenText = if (t >= p.start) (if (left <= 90) "$left min left" else "until ${time(p.end)}") else "at ${time(p.start)}"
+        return Item(p.title, (if (p.detail.isNotBlank()) "${c.name}, $whenText. ${p.detail}" else "${c.name}, $whenText"), if (t >= p.start) "On now" else time(p.start), Act.Watch(c.id))
+    }
+
+    private fun whatsOn(later: Boolean, w: World): Answer {
+        val l = w.lineup ?: return noGuide(w)
+        val t = if (later) evening() else now()
+        val order = listOf("local", "entertainment", "movies", "lifestyle", "sports", "docs", "kids")
+        val picks = l.channels.asSequence().mapNotNull { c -> airing(w, c, t)?.takeIf { !it.gap && it.end - t > 8 * 60_000L && it.title != "Paid Programming" }?.let { c to it } }
+            .sortedByDescending { (c, p) -> (if (c.id in w.favorites) 40 else 0) + (if (p.isLive || p.sport) 12 else 0) + (if (p.isNew) 10 else 0) + (order.size - order.indexOf(c.category).let { if (it < 0) order.size else it }) * 2 + (if (p.art != null) 3 else 0) }
+            .distinctBy { it.second.title }.distinctBy { it.first.category }.take(4).toList()
+        if (picks.isEmpty()) return noGuide(w)
+        return Answer(if (later) "Here's some of what's on tonight." else "Here's some of what's on right now.", picks.map { live(it.first, it.second) }, "Try \u201cis there a game on?\u201d")
+    }
+
+    private fun evening(): Long {
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = now(); set(java.util.Calendar.HOUR_OF_DAY, 20); set(java.util.Calendar.MINUTE, 5) }
+        return maxOf(now(), c.timeInMillis)
+    }
+
+    private fun channelNow(c: Guide.Channel, w: World): Answer {
+        val t = now()
+        val next = w.lineup?.programs?.get(c.id)?.filter { it.end > t && !it.gap }?.take(3) ?: emptyList()
+        if (next.isEmpty()) return Answer("I don't have listings for ${c.name}, but I can put it on.", listOf(Item("Watch ${c.name}", act = Act.Watch(c.id))))
+        return Answer(if (next[0].start <= t) "${next[0].title} is on ${c.name} now." else "${next[0].title} starts on ${c.name} at ${time(next[0].start)}.", next.map { live(c, it) })
+    }
+
+    private val leagues = mapOf("football" to listOf("football", "nfl", "bowl"), "nfl" to listOf("nfl"), "basketball" to listOf("basketball", "nba"), "nba" to listOf("nba"),
+        "hockey" to listOf("hockey", "nhl"), "nhl" to listOf("nhl", "hockey"), "baseball" to listOf("baseball", "mlb"), "mlb" to listOf("mlb", "baseball"), "soccer" to listOf("soccer", "mls", "premier league"), "golf" to listOf("golf", "pga"))
+
+    private fun sports(words: List<String>, later: Boolean, w: World): Answer {
+        val l = w.lineup ?: return noGuide(w)
+        val t = now()
+        val league = leagues.keys.firstOrNull { k -> words.any { close(it, k) } }
+        val want = league?.let { leagues[it] }
+        val game = Regex("(?i)\\b(football|basketball|hockey|baseball|soccer|golf|nfl|nba|nhl|mlb|wnba|mls|bowl|racing|nascar|tennis|ufc|boxing|wrestling)\\b| at | vs\\.? ")
+        val talk = Regex("(?i)sportscenter|countdown|tonight|talk|show|classic|replay|huddle|gameday|insiders|live$|now$|today")
+        fun hits(at: (Guide.Program) -> Boolean) = l.channels.flatMap { c -> (l.programs[c.id] ?: emptyList()).filter { p ->
+            at(p) && !p.gap && (p.sport || (c.category == "sports" || p.isLive) && game.containsMatchIn(p.title + " " + p.detail) && !talk.containsMatchIn(p.title)) &&
+                (want == null || want.any { k -> (p.title + " " + p.detail).contains(k, true) })
+        }.map { c to it } }.sortedWith(compareBy({ !(it.second.isLive || it.second.sport) }, { it.second.start })).distinctBy { it.second.title + it.second.detail }
+        val on = if (later) emptyList() else hits { t >= it.start && t < it.end }
+        val soon = hits { it.start > t && it.start < t + 7 * 3600_000L }
+        val name = league?.let { if (it.length == 3) it.uppercase(Locale.US) else it }
+        if (on.isNotEmpty()) return Answer(if (name != null) "Yes, there's $name on now." else "Yes, here's what's on now.", (on + soon).distinctBy { it.second.title }.take(4).map { live(it.first, it.second) })
+        if (soon.isNotEmpty()) return Answer(if (name != null) "No $name right now, but it's on later." else "No games right now, but these are coming up.", soon.take(4).map { live(it.first, it.second) })
+        return Answer(if (name != null) "I don't see any $name on your channels today." else "I don't see any games on your channels today.", hello(w).items)
+    }
+
+    private fun movies(w: World): Answer {
+        val l = w.lineup ?: return noGuide(w)
+        val t = now()
+        val on = l.channels.filter { it.category == "movies" || it.category == "entertainment" }.mapNotNull { c ->
+            airing(w, c)?.takeIf { p -> !p.gap && p.detail.isBlank() && p.end - p.start >= 80 * 60_000L && p.end - t > 20 * 60_000L }?.let { c to it } }.distinctBy { it.second.title }.take(4)
+        if (on.isEmpty()) return Answer("I don't see a movie on live TV right now. Picking from your streaming apps is something I'm still learning.", hello(w).items)
+        return Answer("These movies are on live TV now. Your streaming apps are next on my list to learn.", on.map { live(it.first, it.second) })
+    }
+
+    private fun kind(cat: String, yes: String, no: String, w: World): Answer {
+        val l = w.lineup ?: return noGuide(w)
+        val on = l.channels.filter { it.category == cat }.mapNotNull { c -> airing(w, c)?.takeIf { !it.gap }?.let { c to it } }.distinctBy { it.second.title }.take(4)
+        return if (on.isEmpty()) Answer(no, hello(w).items) else Answer(yes, on.map { live(it.first, it.second) })
+    }
+
+    private fun show(rest: List<String>, w: World): Answer? {
+        val l = w.lineup ?: return null
+        val key = rest.filter { it !in SHOW_FILLER }
+        if (key.isEmpty() || key.joinToString("").length < 4) return null
+        val t = now()
+        val hits = l.channels.flatMap { c -> (l.programs[c.id] ?: emptyList()).filter { it.end > t && !it.gap }.map { c to it } }
+            .map { Triple(it.first, it.second, score(key, it.second.title)) }.filter { it.third >= 0.8f }
+            .sortedWith(compareByDescending<Triple<Guide.Channel, Guide.Program, Float>> { it.third }.thenBy { it.second.start })
+        if (hits.isEmpty()) return null
+        val best = hits.first()
+        val same = hits.filter { it.second.title == best.second.title }.distinctBy { it.second.start to it.first.id }.sortedBy { it.second.start }.take(4)
+        val (c, p) = same.first()
+        return Answer(if (p.start <= t) "${p.title} is on ${c.name} now." else "${p.title} is on ${c.name} at ${time(p.start)}.", same.map { live(it.first, it.second) })
+    }
+
+    // ------------------------------------------------------------------ names
+
+    private fun app(rest: List<String>, w: World): AppEntry? {
+        if (rest.isEmpty()) return null
+        val said = rest.joinToString(" ")
+        ALIASES[said]?.let { pkgs -> w.apps.firstOrNull { it.pkg in pkgs }?.let { return it } }
+        return w.apps.map { it to score(rest, it.label) }.filter { it.second >= 0.8f }.maxByOrNull { it.second }?.first
+    }
+
+    private fun channel(rest: List<String>, w: World): Guide.Channel? {
+        val l = w.lineup ?: return null
+        val key = rest.filter { it != "channel" && it != "network" && it !in SHOW_FILLER }
+        if (key.isEmpty()) return null
+        val said = key.joinToString("")
+        return l.channels.firstOrNull { c -> said == squash(c.name) || said == squash(c.id) || c.aliases.any { it == said } }
+            ?: l.channels.map { it to score(key, it.name) }.filter { it.second >= 0.86f }.maxByOrNull { it.second }?.first
+    }
+
+    /** How well the words match a name, 0..1: every word said should be found, and most of the name covered. */
+    internal fun score(said: List<String>, name: String): Float {
+        val n = clean(name).split(' ').filter { it.isNotEmpty() && it !in setOf("the", "a", "an", "and", "of") }
+        val s = said.filter { it !in setOf("the", "a", "an", "and", "of") }
+        if (n.isEmpty() || s.isEmpty()) return 0f
+        if (s.joinToString("") == n.joinToString("")) return 1f
+        if (s.joinToString("").length >= 5 && edits(s.joinToString(""), n.joinToString("")) <= 1) return 0.95f
+        val found = s.count { a -> n.any { close(a, it) } }
+        if (found < s.size) return 0.5f * found / s.size
+        val cover = n.count { b -> s.any { close(it, b) } }.toFloat() / n.size
+        return 0.62f + 0.33f * cover + if (close(s[0], n[0])) 0.04f else 0f
+    }
+
+    companion object {
+        const val ASK = "Ask Vale anything"
+        private val OPEN_WORDS = setOf("open", "launch", "start", "play", "watch", "go", "put", "turn", "load", "run", "pull", "tune", "switch")
+        private val LEAD_WORDS = setOf("can", "could", "would", "will", "you", "please", "hey", "ok", "okay", "vale", "i", "we", "id", "lets", "let", "us", "want", "wanna", "need", "like", "to", "just",
+            "open", "launch", "start", "play", "watch", "go", "put", "turn", "load", "run", "pull", "up", "on", "tune", "switch", "find", "show", "me", "give", "when", "is", "does", "whens", "what", "whats", "channel")
+        private val FILLER = setOf("please", "app", "now", "for", "me", "us", "right", "up", "tv", "vale")
+        private val SHOW_FILLER = setOf("on", "is", "the", "when", "what", "whats", "time", "channel", "tonight", "today", "later", "come", "comes", "air", "airing", "show", "live", "good", "anything", "there", "any", "a", "something", "to", "put", "watch", "playing", "next")
+        private val ALIASES = mapOf(
+            "prime" to listOf("com.amazon.avod", "com.amazon.cloud9.primevideo"), "amazon" to listOf("com.amazon.avod"), "amazon prime" to listOf("com.amazon.avod"), "prime video" to listOf("com.amazon.avod"),
+            "disney" to listOf("com.disney.disneyplus"), "disney plus" to listOf("com.disney.disneyplus"), "you tube" to listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv"),
+            "max" to listOf("com.wbd.stream", "com.hbo.hbonow"), "hbo" to listOf("com.wbd.stream", "com.hbo.hbonow"),
+        )
+
+        fun clean(s: String) = s.lowercase(Locale.US).replace("+", " plus ").replace("&", " and ").replace(Regex("['\u2019]"), "")
+            .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        private fun squash(s: String) = s.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+
+        /** Same word, allowing a small typo in longer ones. */
+        fun close(a: String, b: String): Boolean {
+            if (a == b) return true
+            val n = minOf(a.length, b.length)
+            if (n < 4 || a[0] != b[0]) return false
+            return edits(a, b) <= if (n >= 8) 2 else if (n >= 5) 1 else if (a.length != b.length) 0 else 0
+        }
+
+        /** Typing mistakes between two words, counting swapped neighbors as one. */
+        fun edits(a: String, b: String): Int {
+            if (kotlin.math.abs(a.length - b.length) > 2) return 9
+            val d = Array(a.length + 1) { IntArray(b.length + 1) }
+            for (i in 0..a.length) d[i][0] = i
+            for (j in 0..b.length) d[0][j] = j
+            for (i in 1..a.length) for (j in 1..b.length) {
+                val c = if (a[i - 1] == b[j - 1]) 0 else 1
+                d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c)
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i][j] = minOf(d[i][j], d[i - 2][j - 2] + 1)
+            }
+            return d[a.length][b.length]
+        }
+
+        fun time(t: Long): String = SimpleDateFormat("h:mm a", Locale.US).format(Date(t))
+    }
+}

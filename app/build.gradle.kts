@@ -14,7 +14,7 @@ android {
         minSdk = 25 // Fire OS 6 and newer
         targetSdk = 34
         versionCode = runNumber
-        versionName = "1.0.$runNumber"
+        versionName = "2.0.$runNumber"
     }
 
     signingConfigs {
@@ -38,12 +38,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions { unitTests.isReturnDefaultValues = true }
     kotlinOptions {
         jvmTarget = "17"
     }
 }
 
 dependencies {
-    implementation("androidx.recyclerview:recyclerview:1.3.2")
-    implementation("androidx.core:core:1.13.1")
+    testImplementation("junit:junit:4.13.2")
 }

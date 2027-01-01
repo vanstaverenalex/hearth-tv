@@ -27,7 +27,7 @@ jobs:
       - name: Build APK
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          gradle assembleRelease --no-daemon --stacktrace
+          gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk HearthTV.apk
@@ -104,8 +104,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Hearth TV 1.0.${{ github.run_number }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: Vale 2.0.${{ github.run_number }}
           body: |
             Download on your Fire TV with the Downloader app:
             https://github.com/${{ github.repository }}/releases/latest/download/HearthTV.apk

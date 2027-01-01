@@ -15,7 +15,11 @@ data class WeatherNow(
     val isDay: Boolean,
     val sunriseMs: Long?,
     val sunsetMs: Long?,
-)
+    /** Today first. */
+    val days: List<Day> = emptyList(),
+) {
+    data class Day(val name: String, val high: Int, val low: Int, val code: Int, val rainChance: Int, val snowInches: Double)
+}
 
 /** Free weather from Open-Meteo, no account or key needed. */
 object Weather {
@@ -27,8 +31,8 @@ object Weather {
         val url = URL(
             "https://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON" +
                 "&current=temperature_2m,weather_code,is_day" +
-                "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset" +
-                "&temperature_unit=fahrenheit&timezone=auto&forecast_days=1"
+                "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,weather_code,precipitation_probability_max,snowfall_sum" +
+                "&temperature_unit=fahrenheit&precipitation_unit=inch&timezone=auto&forecast_days=7"
         )
         val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
@@ -52,25 +56,38 @@ object Weather {
             isDay = current.optInt("is_day", 1) == 1,
             sunriseMs = parse("sunrise"),
             sunsetMs = parse("sunset"),
+            days = try {
+                val at = daily.getJSONArray("time"); val name = SimpleDateFormat("EEEE", Locale.US); val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                (0 until at.length()).map { i ->
+                    WeatherNow.Day(
+                        name = day.parse(at.getString(i))?.let { name.format(it) } ?: "",
+                        high = daily.getJSONArray("temperature_2m_max").getDouble(i).roundToInt(),
+                        low = daily.getJSONArray("temperature_2m_min").getDouble(i).roundToInt(),
+                        code = daily.getJSONArray("weather_code").getInt(i),
+                        rainChance = daily.optJSONArray("precipitation_probability_max")?.optInt(i, 0) ?: 0,
+                        snowInches = daily.optJSONArray("snowfall_sum")?.optDouble(i, 0.0) ?: 0.0,
+                    )
+                }
+            } catch (e: Exception) { emptyList() },
         )
     } catch (e: Exception) {
         null
     }
 
-    /** WMO weather code → (icon, words). */
-    fun describe(code: Int, isDay: Boolean): Pair<Int, String> = when (code) {
-        0 -> (if (isDay) R.drawable.ic_w_sun else R.drawable.ic_w_moon) to "Clear"
-        1 -> (if (isDay) R.drawable.ic_w_sun else R.drawable.ic_w_moon) to "Mostly clear"
-        2 -> R.drawable.ic_w_cloud_sun to "Partly cloudy"
-        3 -> R.drawable.ic_w_cloud to "Cloudy"
-        45, 48 -> R.drawable.ic_w_fog to "Fog"
-        51, 53, 55, 56, 57 -> R.drawable.ic_w_rain to "Drizzle"
-        61, 63, 80, 81 -> R.drawable.ic_w_rain to "Rain"
-        65, 82 -> R.drawable.ic_w_rain to "Heavy rain"
-        66, 67 -> R.drawable.ic_w_rain to "Freezing rain"
-        71, 73, 77, 85 -> R.drawable.ic_w_snow to "Snow"
-        75, 86 -> R.drawable.ic_w_snow to "Heavy snow"
-        95, 96, 99 -> R.drawable.ic_w_storm to "Thunderstorms"
-        else -> R.drawable.ic_w_cloud to ""
+    /** WMO weather code → words. */
+    fun words(code: Int): String = when (code) {
+        0 -> "Clear"
+        1 -> "Mostly clear"
+        2 -> "Partly cloudy"
+        3 -> "Cloudy"
+        45, 48 -> "Fog"
+        51, 53, 55, 56, 57 -> "Drizzle"
+        61, 63, 80, 81 -> "Rain"
+        65, 82 -> "Heavy rain"
+        66, 67 -> "Freezing rain"
+        71, 73, 77, 85 -> "Snow"
+        75, 86 -> "Heavy snow"
+        95, 96, 99 -> "Thunderstorms"
+        else -> ""
     }
 }

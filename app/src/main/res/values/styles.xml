@@ -2,7 +2,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <style name="HearthTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
         <item name="android:windowBackground">@color/bg</item>
-        <item name="android:colorAccent">#FFF472B6</item>
+        <item name="android:colorAccent">#FFF3D9A4</item>
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:defaultFocusHighlightEnabled" tools:targetApi="26">false</item>
     </style>
