@@ -291,12 +291,12 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         private val SHOW_FILLER = setOf("on", "is", "the", "when", "what", "whats", "time", "channel", "tonight", "today", "later", "come", "comes", "air", "airing", "show", "live", "good", "anything", "there", "any", "a", "something", "to", "put", "watch", "playing", "next")
         private val ALIASES = mapOf(
             "prime" to listOf("com.amazon.avod", "com.amazon.cloud9.primevideo"), "amazon" to listOf("com.amazon.avod"), "amazon prime" to listOf("com.amazon.avod"), "prime video" to listOf("com.amazon.avod"),
-            "disney" to listOf("com.disney.disneyplus"), "disney plus" to listOf("com.disney.disneyplus"), "you tube" to listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv"),
+            "disney" to listOf("com.disney.disneyplus"), "disney plus" to listOf("com.disney.disneyplus"), "youtube" to listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv"),
             "max" to listOf("com.wbd.stream", "com.hbo.hbonow"), "hbo" to listOf("com.wbd.stream", "com.hbo.hbonow"),
         )
 
         fun clean(s: String) = s.lowercase(Locale.US).replace("+", " plus ").replace("&", " and ").replace(Regex("['\u2019]"), "")
-            .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+            .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim().replace("you tube", "youtube")
         private fun squash(s: String) = s.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
 
         /** Same word, allowing a small typo in longer ones. */
