@@ -6,3 +6,4 @@ local.properties
 *.keystore
 *.apk
 .idea/
+__pycache__/

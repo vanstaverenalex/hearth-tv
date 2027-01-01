@@ -135,7 +135,8 @@ class Tabs(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         val s = skin ?: return
-        c.save(); c.translate(-scroll, 0f)
+        val total = left(items.size) - gap
+        c.save(); c.clipRect(-u(14f), -u(4f), width.toFloat(), height.toFloat()); c.translate(-scroll, 0f)
         val base = u(22f)
         if (isFocused) {
             p.color = s.focus; r.set(lineL - u(12f), 0f, lineR + u(12f), u(33f)); c.drawRoundRect(r, r.height() / 2, r.height() / 2, p)
@@ -148,7 +149,18 @@ class Tabs(context: Context) : View(context) {
         }
         if (!isFocused) { p.color = s.accent; r.set(lineL, u(35f), lineR, u(38f)); c.drawRoundRect(r, u(1.5f), u(1.5f), p) }
         c.restore()
+        // More tabs than fit: the words soften at the side they continue on.
+        if (total - scroll > width + 1f) soften(c, s.bg, width - u(70f), width.toFloat(), false)
+        if (scroll > 1f) soften(c, s.bg, -u(14f), u(50f), true)
     }
+}
+
+private fun Tabs.soften(c: Canvas, bg: Int, l: Float, r: Float, fromLeft: Boolean) {
+    val clear = bg and 0x00FFFFFF
+    val p = Paint().apply {
+        shader = android.graphics.LinearGradient(l, 0f, r, 0f, if (fromLeft) bg else clear, if (fromLeft) clear else bg, android.graphics.Shader.TileMode.CLAMP)
+    }
+    c.drawRect(l, -u(4f), r, height.toFloat(), p)
 }
 
 /**

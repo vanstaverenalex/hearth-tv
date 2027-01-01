@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -53,6 +54,7 @@ class MainActivity : Activity() {
     private var weather: WeatherNow? = null
     private var lastWeatherAt = 0L
     private var allApps: List<AppEntry> = emptyList()
+    private var demo = false         // the emulator has none of the family's apps, so its screenshots use stand-ins
     private var page = Page.HOME
     private var landed: AppEntry? = null
     private var resumed = false
@@ -91,6 +93,7 @@ class MainActivity : Activity() {
 
     private var skin = Skins.house(true)
     private var skinAnim: ValueAnimator? = null
+    private val behind = ColorDrawable(Color.BLACK)      // shows around the keyboard
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -101,6 +104,7 @@ class MainActivity : Activity() {
         dark = Display.isDark(prefs, null)
         skin = Skins.house(dark)
         build()
+        window.setBackgroundDrawable(behind)
         setContentView(root)
         paint(skin)
         setNav(Page.HOME)
@@ -122,6 +126,7 @@ class MainActivity : Activity() {
             "dark" -> { shotDark = true; applyMode(true) }
             else -> { shotDark = null; applyMode(true) }
         }
+        if (i.getBooleanExtra("hearth_demo", false) != demo) { demo = !demo; reloadApps() }
         when (i.getStringExtra(EXTRA_OPEN)) {
             "guide" -> openGuide()
             "apps" -> openApps()
@@ -167,7 +172,8 @@ class MainActivity : Activity() {
     private fun build() {
         root = FrameLayout(this).apply { clipChildren = false }
         panel = ScenePanel(this)
-        root.addView(panel, FrameLayout.LayoutParams(ui(460f), -1, Gravity.END))
+        // A fixed height, so the picture stays put when the keyboard opens.
+        root.addView(panel, FrameLayout.LayoutParams(ui(460f), resources.displayMetrics.heightPixels, Gravity.END or Gravity.TOP))
         left = FrameLayout(this).apply { clipChildren = false }
         root.addView(left, FrameLayout.LayoutParams(ui(820f), -1, Gravity.START))
 
@@ -302,6 +308,8 @@ class MainActivity : Activity() {
         askBox.addView(askHint, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = ui(22f) })
         valePage.addView(askBox, FrameLayout.LayoutParams(-1, ui(60f), Gravity.BOTTOM))
         left.addView(valePage, area(124f, 48f)); pages[Page.VALE] = valePage
+        // While the keyboard is up there's only room for Vale's last words and the box you're typing in.
+        root.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) root.post { roomForKeyboard(b - t) } }
 
         for ((p, v) in pages) if (p != Page.HOME) { v.visibility = View.INVISIBLE; v.alpha = 0f }
 
@@ -315,7 +323,7 @@ class MainActivity : Activity() {
 
     private fun paint(s: Skin) {
         skin = s
-        left.setBackgroundColor(s.bg)
+        left.setBackgroundColor(s.bg); behind.color = s.bg
         navVale.skin = s; navVale.tint = if (page == Page.VALE) s.accent else s.ink
         for (n in nav.values) n.skin = s
         home.skin = s; guideTabs.skin = s; grid.skin = s; appTabs.skin = s; names.skin = s
@@ -338,7 +346,7 @@ class MainActivity : Activity() {
         askField.setTextColor(if (on) s.focusInk else s.ink)
         askField.setHintTextColor(if (on) s.focusSoft else s.soft)
         askHint.setTextColor(if (on) s.focusSoft else s.soft)
-        askHint.visibility = if (askField.text.isNullOrEmpty()) View.VISIBLE else View.GONE
+        askHint.visibility = if (askField.text.isNullOrEmpty() && !typing) View.VISIBLE else View.GONE
     }
 
     /** The colors and landscape that belong to where you are right now. */
@@ -490,10 +498,10 @@ class MainActivity : Activity() {
 
     private fun reloadApps() {
         worker.execute {
-            val apps = repo.load()
+            val apps = if (demo) DEMO else repo.load()
             ui.post {
                 allApps = apps
-                prefs.seedFavorites(apps.map { it.pkg })
+                if (!demo) prefs.seedFavorites(apps.map { it.pkg })
                 renderHome()
                 if (page == Page.APPS) renderApps()
                 if (!started) { started = true; if (page == Page.HOME) nav[Page.GUIDE]!!.requestFocus() }
@@ -504,14 +512,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun homeApps(): List<AppEntry> { val by = allApps.associateBy { it.pkg }; return prefs.favorites.mapNotNull { by[it] }.take(MAX_HOME) }
+    private fun homeApps(): List<AppEntry> { if (demo) return allApps.take(MAX_HOME); val by = allApps.associateBy { it.pkg }; return prefs.favorites.mapNotNull { by[it] }.take(MAX_HOME) }
 
     private fun renderHome() = home.setApps(homeApps())
 
     private fun fetchScenes() {
         val d = dark
         sceneWorker.execute {
-            val apps = prefs.favorites.take(MAX_HOME).mapNotNull { Skins.app(it, repo.hue(it), d)?.second }
+            val apps = (if (demo) DEMO.map { it.pkg } else prefs.favorites).take(MAX_HOME).mapNotNull { Skins.app(it, repo.hue(it), d)?.second }
             val ids = listOf(Scenes.homeScene(this, d)) + apps + Scenes.vale(d) + Scenes.homeScene(this, !d) + Scenes.vale(!d)
             Scenes.fetch(this, ids) { id -> ui.post { panel.clipReady(id) } }
         }
@@ -804,7 +812,7 @@ class MainActivity : Activity() {
 
     private fun showAnswer(said: String, a: Brain.Answer) {
         saidText.text = said
-        saidText.visibility = if (said.isBlank()) View.GONE else View.VISIBLE
+        saidText.visibility = if (said.isBlank() || typing) View.GONE else View.VISIBLE
         replyMark.visibility = if (said.isBlank()) View.GONE else View.VISIBLE
         replyText.look(if (said.isBlank()) 52f else 36f, 600, -0.035f)
         replyText.text = a.say
@@ -867,6 +875,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private var typing = false
+    private fun roomForKeyboard(h: Int) {
+        val on = h < resources.displayMetrics.heightPixels * 0.9f
+        if (on == typing) return
+        typing = on
+        saidText.visibility = if (on || saidText.text.isNullOrBlank()) View.GONE else View.VISIBLE
+        valeRows.alpha = if (on) 0f else 1f       // not hidden: they still have to be able to take focus
+        paintAsk()
+    }
+
     private fun openKeyboard() {
         askField.requestFocus()
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(askField, InputMethodManager.SHOW_FORCED)
@@ -878,6 +896,8 @@ class MainActivity : Activity() {
 
     companion object {
         private const val MAX_HOME = 6
+        private val DEMO = listOf("com.hulu.plus" to "Hulu", "com.disney.disneyplus" to "Disney+", "com.amazon.firetv.youtube" to "YouTube",
+            "com.tubitv" to "Tubi", "com.netflix.ninja" to "Netflix", "com.amazon.avod" to "Prime Video").map { AppEntry(it.first, null, it.second, true) }
         private val SHORT = SimpleDateFormat("h:mm", Locale.US)
         /** "home" (Home button) or "guide" (remote's Live/Guide button), sent by [HomeWatcher]. */
         const val EXTRA_OPEN = "hearth_open"

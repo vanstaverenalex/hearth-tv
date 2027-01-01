@@ -19,10 +19,12 @@ class BrainTest {
         weather = WeatherNow(28, 31, 19, 71, false, null, null, listOf(
             WeatherNow.Day("Friday", 31, 19, 71, 80, 1.2), WeatherNow.Day("Saturday", 33, 24, 3, 10, 0.0), WeatherNow.Day("Sunday", 35, 20, 73, 70, 3.0))),
         lineup = Guide.Lineup(
-            listOf(ch("abc", "ABC", "local"), ch("espn", "ESPN", "sports"), ch("disney", "Disney Channel", "kids"), ch("cnn", "CNN", "news"), ch("tcm", "TCM", "movies"), ch("weather", "The Weather Channel", "news"), ch("foxnews", "Fox News", "news")),
+            listOf(ch("abc", "ABC", "local"), ch("espn", "ESPN", "sports"), ch("golf", "Golf", "sports"), ch("nfl", "NFL Network", "sports"), ch("disney", "Disney Channel", "kids"), ch("cnn", "CNN", "news"), ch("tcm", "TCM", "movies"), ch("weather", "The Weather Channel", "news"), ch("foxnews", "Fox News", "news")),
             mapOf(
                 "abc" to listOf(pr(at(19, 30), at(20, 0), "Jeopardy!"), pr(at(20, 0), at(22, 0), "Shark Tank")),
                 "espn" to listOf(pr(at(19, 0), at(22, 30), "College Football", "Michigan at Ohio State", true), pr(at(22, 30), at(23, 30), "SportsCenter")),
+                "golf" to listOf(pr(at(19, 0), at(21, 0), "PGA Tour Golf", "2026: Charles Schwab Challenge, Final Round")),
+                "nfl" to listOf(pr(at(19, 0), at(21, 0), "NFL Games of the Year", "Bears vs. Lions")),
                 "disney" to listOf(pr(at(19, 30), at(20, 0), "Bluey")),
                 "cnn" to listOf(pr(at(19, 0), at(20, 0), "Erin Burnett OutFront")),
                 "tcm" to listOf(pr(at(19, 0), at(21, 15), "Casablanca")),
@@ -41,7 +43,8 @@ class BrainTest {
     }
 
     @Test fun weather() {
-        says("whats the weather", "28\u00b0 and snowing"); says("is it cold outside", "28\u00b0"); says("will it snow tomorrow", "Tomorrow")
+        says("whats the weather", "28\u00b0 and snowing"); says("is it cold outside", "28\u00b0"); says("will it snow tomorrow", "No snow tomorrow"); says("will it snow sunday", "Yes, about 3 inches of snow Sunday")
+        says("is it gonna snow", "inch of snow today"); says("do i need an umbrella", "rain"); says("whats the weather", "drops to 24\u00b0 tonight")
         says("do i need a jacket", "28\u00b0"); says("weather sunday", "Sunday"); says("whats the wether", "28\u00b0")
         assertEquals(3, ask("whats the forecast").items.size)
     }
@@ -53,6 +56,11 @@ class BrainTest {
         says("when is jeopardy on", "Jeopardy! is on ABC now"); says("when does shark tank come on", "8:00 PM"); says("is bluey on", "Bluey")
         says("anything for the kids", "kids"); says("put on the news", "news"); says("any good movies", "live TV")
         assertEquals("Casablanca", ask("any movies on").items.first().title)
+    }
+
+    @Test fun oldGamesArentOn() {
+        assertEquals(listOf("College Football"), ask("is there a game on").items.map { it.title })
+        says("is there golf on", "don't see any golf")
     }
 
     @Test fun followsUp() {

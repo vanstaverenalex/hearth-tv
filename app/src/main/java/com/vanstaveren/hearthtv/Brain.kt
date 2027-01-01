@@ -85,7 +85,9 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         if (ch != null && (asksWhatsOn || has("whats on", "on later", "next", "schedule"))) return channelNow(ch, w)
         if (app != null && !asksWhatsOn && (verb || rest.size <= 3) && (ch == null || score(rest, app.label) >= score(rest, ch.name)))
             return Answer("Opening ${app.label}.", auto = Act.Open(app.pkg))
-        if (ch != null && !asksWhatsOn && (verb || rest.size <= 3)) return Answer("Putting on ${ch.name}.", auto = Act.Watch(ch.id))
+        // "is there golf on" is a question, not a request for the Golf channel
+        val asking = !verb && words[0] in setOf("is", "are", "any", "when", "does", "do", "anything")
+        if (ch != null && !asksWhatsOn && !asking && (verb || rest.size <= 3)) return Answer("Putting on ${ch.name}.", auto = Act.Watch(ch.id))
 
         // A show by name, if it's in today's guide
         if (!asksWhatsOn || rest.size >= 2) show(rest, w)?.let { return it }
@@ -138,6 +140,21 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         // One day by name
         val named = days.indexOfFirst { d -> words.any { close(it, d.name.lowercase(Locale.US)) } }
         val at = when { words.any { close(it, "tomorrow") } -> 1; named >= 0 -> named; else -> -1 }
+        val snow = asksSnow(words); val rain = !snow && asksRain(words)
+        if ((snow || rain) && days.isNotEmpty() && words.none { close(it, "weekend") }) {
+            val on = maxOf(0, at); val d = days[on]
+            val dayName = when (on) { 0 -> "today"; 1 -> "tomorrow"; else -> d.name }
+            val next = if (at >= 0) null else days.withIndex().drop(1).firstOrNull { if (snow) snowy(it.value) else rainy(it.value) }
+            return Answer(
+                when {
+                    snow && snowy(d) -> "Yes, " + (if (d.snowInches >= 0.5) "about ${inches(d.snowInches)} of snow" else "a little snow") + " $dayName."
+                    rain && rainy(d) -> "Yes, it looks like rain $dayName."
+                    rain && snowy(d) -> "No rain, but snow is likely $dayName."
+                    snow && rainy(d) && d.low > 35 -> "No snow $dayName, but it looks like rain."
+                    d.rainChance >= 30 -> "Maybe. There's a ${d.rainChance}% chance of ${if (snow) "snow or rain" else "rain"} $dayName."
+                    else -> "No ${if (snow) "snow" else "rain"} $dayName. " + if (next != null) "It could come ${if (next.index == 1) "tomorrow" else next.value.name}." else "Expect a high of ${d.high}\u00b0."
+                }, days.withIndex().drop(on).take(3).map { item(it.value, it.index) })
+        }
         if (at in days.indices && at > 0) {
             val d = days[at]; val name = if (at == 1) "Tomorrow" else d.name
             return Answer("$name: ${sky(d)}, with a high of ${d.high}\u00b0 and a low of ${d.low}\u00b0.", days.withIndex().drop(at).take(3).map { item(it.value, it.index) }, "Ask Vale anything")
@@ -148,7 +165,14 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         }
         val sky = Weather.words(n.code).lowercase(Locale.US)
         val first = "It's ${n.temp}\u00b0" + if (sky.isNotEmpty()) " and " + when (sky) { "snow" -> "snowing"; "rain" -> "raining"; "heavy snow" -> "snowing hard"; "heavy rain" -> "raining hard"; "drizzle" -> "drizzling"; "fog" -> "foggy"; "thunderstorms" -> "storming"; else -> sky } else ""
-        val second = when {
+        val hour = java.util.Calendar.getInstance().apply { timeInMillis = now() }.get(java.util.Calendar.HOUR_OF_DAY)
+        // From late afternoon on, tonight's low is tomorrow morning's, and today's high is behind us.
+        val evening = hour >= 16
+        val tonight = if (evening) days.getOrNull(1)?.low ?: n.low else n.low
+        val second = if (evening) when {
+            tonight <= n.temp - 3 -> " It drops to $tonight\u00b0 tonight" + if (tonight <= 25) ", so bundle up." else "."
+            else -> ""
+        } else when {
             n.low <= n.temp - 8 && n.low <= 25 -> " It drops to ${n.low}\u00b0 tonight, so bundle up."
             n.low <= n.temp - 5 -> " It gets down to ${n.low}\u00b0 later."
             n.high >= n.temp + 5 -> " It's heading up to ${n.high}\u00b0."
@@ -156,6 +180,11 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         }
         return Answer("$first.$second", days.withIndex().take(3).map { item(it.value, it.index) }, later)
     }
+
+    private fun asksSnow(w: List<String>) = w.any { it in setOf("snow", "snowing", "snowy") }
+    private fun asksRain(w: List<String>) = w.any { it in setOf("rain", "raining", "rainy", "umbrella") }
+    private fun snowy(d: WeatherNow.Day) = d.code in setOf(71, 73, 75, 77, 85, 86) || d.snowInches >= 0.2
+    private fun rainy(d: WeatherNow.Day) = d.code in 51..67 || d.code in 80..82 || d.code >= 95
 
     private fun sky(d: WeatherNow.Day): String {
         val s = Weather.words(d.code).lowercase(Locale.US)
@@ -182,7 +211,7 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         val order = listOf("local", "entertainment", "movies", "lifestyle", "sports", "docs", "kids")
         val picks = l.channels.asSequence().mapNotNull { c -> airing(w, c, t)?.takeIf { !it.gap && it.end - t > 8 * 60_000L && it.title != "Paid Programming" }?.let { c to it } }
             .sortedByDescending { (c, p) -> (if (c.id in w.favorites) 40 else 0) + (if (p.isLive || p.sport) 12 else 0) + (if (p.isNew) 10 else 0) + (order.size - order.indexOf(c.category).let { if (it < 0) order.size else it }) * 2 + (if (p.art != null) 3 else 0) }
-            .distinctBy { it.second.title }.distinctBy { it.first.category }.take(4).toList()
+            .distinctBy { it.second.title }.distinctBy { it.first.category }.take(3).toList()
         if (picks.isEmpty()) return noGuide(w)
         return Answer(if (later) "Here's some of what's on tonight." else "Here's some of what's on right now.", picks.map { live(it.first, it.second) }, "Try \u201cis there a game on?\u201d")
     }
@@ -209,15 +238,19 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         val want = league?.let { leagues[it] }
         val game = Regex("(?i)\\b(football|basketball|hockey|baseball|soccer|golf|nfl|nba|nhl|mlb|wnba|mls|bowl|racing|nascar|tennis|ufc|boxing|wrestling)\\b| at | vs\\.? ")
         val talk = Regex("(?i)sportscenter|countdown|tonight|talk|show|classic|replay|huddle|gameday|insiders|live$|now$|today")
+        // Old games shown again: "Games of the Year", "Greatest Races", or a detail that opens with a past year.
+        val thisYear = java.util.Calendar.getInstance().apply { timeInMillis = now() }.get(java.util.Calendar.YEAR)
+        fun rerun(p: Guide.Program) = !p.sport && !p.isLive && (Regex("(?i)of the year|greatest|best of|classics?\\b|flashback|encore|all.?time").containsMatchIn(p.title) ||
+            Regex("^((?:19|20)\\d\\d)\\b").find(p.detail)?.let { it.groupValues[1].toInt() < thisYear } == true)
         fun hits(at: (Guide.Program) -> Boolean) = l.channels.flatMap { c -> (l.programs[c.id] ?: emptyList()).filter { p ->
-            at(p) && !p.gap && (p.sport || (c.category == "sports" || p.isLive) && game.containsMatchIn(p.title + " " + p.detail) && !talk.containsMatchIn(p.title)) &&
+            at(p) && !p.gap && !rerun(p) && (p.sport || (c.category == "sports" || p.isLive) && game.containsMatchIn(p.title + " " + p.detail) && !talk.containsMatchIn(p.title)) &&
                 (want == null || want.any { k -> (p.title + " " + p.detail).contains(k, true) })
         }.map { c to it } }.sortedWith(compareBy({ !(it.second.isLive || it.second.sport) }, { it.second.start })).distinctBy { it.second.title + it.second.detail }
         val on = if (later) emptyList() else hits { t >= it.start && t < it.end }
         val soon = hits { it.start > t && it.start < t + 7 * 3600_000L }
         val name = league?.let { if (it.length == 3) it.uppercase(Locale.US) else it }
-        if (on.isNotEmpty()) return Answer(if (name != null) "Yes, there's $name on now." else "Yes, here's what's on now.", (on + soon).distinctBy { it.second.title }.take(4).map { live(it.first, it.second) })
-        if (soon.isNotEmpty()) return Answer(if (name != null) "No $name right now, but it's on later." else "No games right now, but these are coming up.", soon.take(4).map { live(it.first, it.second) })
+        if (on.isNotEmpty()) return Answer(if (name != null) "Yes, there's $name on now." else "Yes, here's what's on now.", (on + soon).distinctBy { it.second.title }.take(3).map { live(it.first, it.second) })
+        if (soon.isNotEmpty()) return Answer(if (name != null) "No $name right now, but it's on later." else "No games right now, but these are coming up.", soon.take(3).map { live(it.first, it.second) })
         return Answer(if (name != null) "I don't see any $name on your channels today." else "I don't see any games on your channels today.", hello(w).items)
     }
 
@@ -225,14 +258,14 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         val l = w.lineup ?: return noGuide(w)
         val t = now()
         val on = l.channels.filter { it.category == "movies" || it.category == "entertainment" }.mapNotNull { c ->
-            airing(w, c)?.takeIf { p -> !p.gap && p.detail.isBlank() && p.end - p.start >= 80 * 60_000L && p.end - t > 20 * 60_000L }?.let { c to it } }.distinctBy { it.second.title }.take(4)
+            airing(w, c)?.takeIf { p -> !p.gap && p.detail.isBlank() && p.end - p.start >= 80 * 60_000L && p.end - t > 20 * 60_000L }?.let { c to it } }.distinctBy { it.second.title }.take(3)
         if (on.isEmpty()) return Answer("I don't see a movie on live TV right now. Picking from your streaming apps is something I'm still learning.", hello(w).items)
         return Answer("These movies are on live TV now. Your streaming apps are next on my list to learn.", on.map { live(it.first, it.second) })
     }
 
     private fun kind(cat: String, yes: String, no: String, w: World): Answer {
         val l = w.lineup ?: return noGuide(w)
-        val on = l.channels.filter { it.category == cat }.mapNotNull { c -> airing(w, c)?.takeIf { !it.gap }?.let { c to it } }.distinctBy { it.second.title }.take(4)
+        val on = l.channels.filter { it.category == cat }.mapNotNull { c -> airing(w, c)?.takeIf { !it.gap }?.let { c to it } }.distinctBy { it.second.title }.take(3)
         return if (on.isEmpty()) Answer(no, hello(w).items) else Answer(yes, on.map { live(it.first, it.second) })
     }
 
@@ -246,7 +279,7 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
             .sortedWith(compareByDescending<Triple<Guide.Channel, Guide.Program, Float>> { it.third }.thenBy { it.second.start })
         if (hits.isEmpty()) return null
         val best = hits.first()
-        val same = hits.filter { it.second.title == best.second.title }.distinctBy { it.second.start to it.first.id }.sortedBy { it.second.start }.take(4)
+        val same = hits.filter { it.second.title == best.second.title }.distinctBy { it.second.start to it.first.id }.sortedBy { it.second.start }.take(3)
         val (c, p) = same.first()
         return Answer(if (p.start <= t) "${p.title} is on ${c.name} now." else "${p.title} is on ${c.name} at ${time(p.start)}.", same.map { live(it.first, it.second) })
     }

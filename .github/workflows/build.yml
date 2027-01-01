@@ -92,6 +92,24 @@ jobs:
           cd shots && echo "${{ github.sha }} run ${{ github.run_id }}" > build.txt
           for f in *; do for t in 1 2 3; do gh release upload preview-shots "$f" --clobber && break; sleep 5; done; done
 
+  # The bedroom TV's test version. Never marked latest, so the normal setup script keeps installing the released app.
+  tryout:
+    needs: smoke
+    if: github.ref == 'refs/heads/preview'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+      - name: Publish test version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp HearthTV.apk Vale.apk
+          gh release view tryout >/dev/null 2>&1 || gh release create tryout --prerelease --latest=false --title "Vale test version" --notes "Newest build that passed the TV emulator check. For trying on one TV first."
+          gh release upload tryout Vale.apk --clobber
+
   release:
     needs: smoke
     if: github.ref == 'refs/heads/main'

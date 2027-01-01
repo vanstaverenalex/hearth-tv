@@ -72,7 +72,7 @@ class ScenePanel(context: Context) : FrameLayout(context), SurfaceHolder.Callbac
         addView(dim, LayoutParams(-1, -1))
 
         val top = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        clock.look(88f, 500, -0.05f); clock.fontFeatureSettings = "tnum"
+        clock.look(88f, 500, -0.05f); clock.setSingleLine()      // one line, always: a wrapped clock loses its minutes
         date.look(18f, 500); sky.look(18f, 500)
         for (t in listOf(clock, date, sky, place, showTitle, showWhen, showAbout)) t.setTextColor(Color.WHITE)
         top.addView(clock)
@@ -96,7 +96,7 @@ class ScenePanel(context: Context) : FrameLayout(context), SurfaceHolder.Callbac
             override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, u(16f))
         }
         poster.clipToOutline = true
-        show.addView(poster, LinearLayout.LayoutParams(ui(186f), ui(248f)).apply { bottomMargin = ui(18f) })
+        show.addView(poster, LinearLayout.LayoutParams(ui(153f), ui(204f)).apply { bottomMargin = ui(18f) })
         showTitle.look(32f, 600, -0.03f); showTitle.maxLines = 2; showTitle.ellipsize = TextUtils.TruncateAt.END
         showWhen.look(18f, 500); showWhen.maxLines = 1; showWhen.ellipsize = TextUtils.TruncateAt.END
         showAbout.look(18f, 500); showAbout.maxLines = 3; showAbout.ellipsize = TextUtils.TruncateAt.END; showAbout.setLineSpacing(0f, 1.2f)

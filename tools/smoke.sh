@@ -26,7 +26,15 @@ key DPAD_DOWN
 shot home-app2 2
 key DPAD_DOWN
 shot home-app3 2
-sleep 50                                    # let a moving scene download
+go --es hearth_shot dark --ez hearth_demo true --es hearth_open home   # the family's six apps, as stand-ins
+shot demo-home 4
+key DPAD_DOWN
+for n in 1 2 3 4 5 6; do shot "demo-app$n" 2; key DPAD_DOWN; done
+go --es hearth_shot light --ez hearth_demo true --es hearth_open home; sleep 2
+key DPAD_DOWN DPAD_DOWN DPAD_DOWN
+shot demo-light 3
+go --es hearth_open home --es hearth_shot dark; sleep 2; key DPAD_DOWN
+sleep 40                                    # let a moving scene download
 key DPAD_UP; sleep 3; key DPAD_DOWN
 shot home-moving 6
 go --es hearth_open guide --es hearth_shot dark
