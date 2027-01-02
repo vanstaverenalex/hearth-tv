@@ -1,0 +1,25 @@
+name: Vale movie and show picks
+on:
+  schedule:
+    - cron: "40 9 * * 1"
+  push:
+    branches: [main, preview]
+    paths: [tools/vale_picks.py, .github/workflows/vale-picks.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vale-picks
+  cancel-in-progress: true
+jobs:
+  picks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -u tools/vale_picks.py
+      - run: |
+          gh release view picks >/dev/null 2>&1 || gh release create picks --title "Vale picks" --prerelease --latest=false --notes "Films and shows Vale can suggest, from Wikidata (CC0)."
+          gh release upload picks picks.json --clobber
