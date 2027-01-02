@@ -65,10 +65,15 @@ go --es hearth_open vale --es hearth_shot dark
 shot vale-growing 0
 shot vale 2
 i=0
-for q in "whats the weather" "what is on right now" "is there a game on" "what is on espn" "will it snow tomorrow" "sing me a song" "something funny" "a movie for the kids"; do
+for q in "whats the weather" "what is on right now" "is there a game on" "what is on espn" "will it snow tomorrow" "sing me a song"; do
   i=$((i+1)); adb shell "am start -n $ACT --es hearth_open vale --es hearth_shot dark --es vale_say '$q'" >/dev/null
   if [ $i = 1 ]; then shot vale-thinking 0; fi
   shot "vale-$i" 3
+done
+go --es hearth_open vale --es hearth_shot dark --ez hearth_demo true; sleep 3
+for q in "something funny" "a movie for the kids" "a scary movie on hulu" "something like frozen" "something else"; do     # with the family's apps as stand-ins
+  i=$((i+1)); adb shell "am start -n $ACT --es hearth_open vale --es hearth_shot dark --ez hearth_demo true --es vale_say '$q'" >/dev/null
+  shot "vale-$i" 6
 done
 go --es hearth_open vale --es hearth_shot dark --es vale_talk listening --es vale_text 'What'
 shot voice-listening 2

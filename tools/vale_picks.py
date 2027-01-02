@@ -18,8 +18,10 @@ print('ID kinds:', [(p['p'].split('/')[-1], p['l']) for p in q('''SELECT ?p ?l W
 SERVICES = [('hulu', 'P6466', 5, 'movie'), ('hulu', 'P6467', 5, 'series'), ('disney', 'P13902', 5, ''), ('tubi', 'P7760', 8, 'movies'), ('tubi', 'P7761', 8, 'series'), ('netflix', 'P1874', 10, ''), ('peacock', 'P11815', 5, 'url'), ('max', 'P8298', 8, 'url')]
 ADDRESS = {p['p'].split('/')[-1]: p['f'] for p in q('SELECT ?p ?f WHERE { VALUES ?p { wd:P11815 wd:P8298 } ?p wdt:P1630 ?f }')}
 print(ADDRESS)
-# Netflix drops most films it licenses within a year or two, so only what it made itself counts.
-OWN = {'netflix': '{ ?i wdt:P449 wd:Q907311 } UNION { ?i wdt:P750 wd:Q907311 } UNION { ?i wdt:P272 wd:Q907311 }'}
+# Netflix drops most films it licenses within a year or two, so only its own count: shows it first aired, and films
+# nobody else distributes. HBO's shows on Hulu need an extra subscription there.
+OWN = {'netflix': '''{ ?i wdt:P449 wd:Q907311 } UNION { ?i wdt:P750 wd:Q907311. FILTER NOT EXISTS { ?i wdt:P750 ?d. FILTER(?d != wd:Q907311) } FILTER NOT EXISTS { ?i wdt:P449 ?b } }''',
+       'hulu': 'FILTER NOT EXISTS { ?i wdt:P449 wd:Q23633 }'}
 items = {}
 for app, prop, least, kind in SERVICES:
     rows = q(f'SELECT DISTINCT ?i ?x ?n WHERE {{ ?i wdt:{prop} ?x; wikibase:sitelinks ?n. {OWN.get(app, "")} FILTER(?n>={least}) }}')

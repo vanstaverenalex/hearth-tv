@@ -308,6 +308,7 @@ class Brain(private val luck: java.util.Random = java.util.Random(), private val
         wish = wi
         val app = Picks.SERVICES.firstOrNull { it.id == wi.service }
         if (got.isEmpty()) return if (app != null && app.pkgs.none { it in pkgs }) Answer("${app.name} isn't on this TV.", hello(w).items)
+            else if (Picks.SERVICES.none { s -> s.pkgs.any { it in pkgs } }) Answer("None of the apps I can pick from are on this TV yet.", hello(w).items)
             else Answer("I couldn't think of one like that. Try asking for just a mood, like \u201csomething funny\u201d.", hello(w).items)
         offered += got.map { it.name }; while (offered.size > 300) offered.remove(offered.first())
         val what = when (wi.show) { false -> "movies"; true -> "shows"; else -> "ideas" }
