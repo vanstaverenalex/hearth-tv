@@ -881,6 +881,7 @@ class MainActivity : Activity() {
         if (on == typing) return
         typing = on
         saidText.visibility = if (on || saidText.text.isNullOrBlank()) View.GONE else View.VISIBLE
+        panel.keyboard(on)
         valeRows.alpha = if (on) 0f else 1f       // not hidden: they still have to be able to take focus
         paintAsk()
     }

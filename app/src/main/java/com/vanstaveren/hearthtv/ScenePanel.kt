@@ -78,7 +78,8 @@ class ScenePanel(context: Context) : FrameLayout(context), SurfaceHolder.Callbac
         top.addView(clock)
         top.addView(date, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui(8f) })
         top.addView(sky, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui(6f) })
-        addView(top, LayoutParams(-2, -2).apply { leftMargin = ui(32f); topMargin = ui(40f) })
+        // A set width: left to wrap, the column is only as wide as the date and cuts the clock off.
+        addView(top, LayoutParams(ui(412f), -2).apply { leftMargin = ui(32f); topMargin = ui(40f) })
 
         addView(squiggle, LayoutParams(ui(300f), ui(170f), Gravity.CENTER).apply { topMargin = ui(66f) })
         logo.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -218,6 +219,9 @@ class ScenePanel(context: Context) : FrameLayout(context), SurfaceHolder.Callbac
         place.text = placeName ?: ""
         fade(place, placeName != null)
     }
+
+    /** With the keyboard over the lower half, half a squiggle would stick out above it. */
+    fun keyboard(up: Boolean) { if (logoShown == MARK) { fade(squiggle, !up); if (up) fade(place, false) } }
 
     /** An app's clean logo, straight on the landscape. */
     fun showLogo(b: Bitmap?) {
