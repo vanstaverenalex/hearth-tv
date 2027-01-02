@@ -64,7 +64,6 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var left: FrameLayout
     private lateinit var panel: ScenePanel
-    private lateinit var santa: SantaSleigh
 
     private lateinit var navVale: NavItem
     private val nav = LinkedHashMap<Page, NavItem>()
@@ -148,7 +147,6 @@ class MainActivity : Activity() {
         panel.start()
         if (page == Page.LIST && listTitle.tag == LINK) phoneControl()      // the code page stops checking while away
         fetchScenes()
-        ui.postDelayed(santaRun, 10_000L)
         // Have the listings ready before anyone asks.
         ui.postDelayed({ if (stale()) loadGuide() }, 2500L)
     }
@@ -157,17 +155,9 @@ class MainActivity : Activity() {
         super.onPause()
         resumed = false
         HomeWatcher.hearthInFront = false
-        santa.stop()
         ui.removeCallbacksAndMessages(null)
         panel.stop()         // never hold the video decoder while another app is on screen
         setThinking(false)
-    }
-
-    private val santaRun = object : Runnable {
-        override fun run() {
-            if (resumed && page == Page.HOME && SantaSleigh.inSeason()) santa.fly()
-            ui.postDelayed(this, 120_000L)
-        }
     }
 
     // ------------------------------------------------------------------ layout
@@ -316,11 +306,8 @@ class MainActivity : Activity() {
 
         for ((p, v) in pages) if (p != Page.HOME) { v.visibility = View.INVISIBLE; v.alpha = 0f }
 
-        santa = SantaSleigh(this)
-        root.addView(santa, FrameLayout.LayoutParams(-1, dpi46(), Gravity.TOP))
     }
 
-    private fun dpi46() = (46f * resources.displayMetrics.density + 0.5f).toInt()
 
     // ------------------------------------------------------------------ colors
 
@@ -430,7 +417,6 @@ class MainActivity : Activity() {
         to.visibility = View.VISIBLE; to.alpha = 0f; to.translationY = u(14f)
         to.animate().alpha(1f).translationY(0f).setDuration(300).setStartDelay(60).setInterpolator(Ease.out).withEndAction { to.animate().startDelay = 0 }.start()
         setNav(if (p == Page.LIST) listFrom else p)
-        if (p != Page.HOME) santa.stop()
         if (p != Page.VALE) closeKeyboard()
         recolor(); panelContent()
     }
