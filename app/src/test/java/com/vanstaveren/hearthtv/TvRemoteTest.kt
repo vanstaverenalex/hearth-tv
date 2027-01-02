@@ -62,6 +62,13 @@ class TvRemoteTest {
             "/v1/FireTV?action=volume_down  aToken"), asked.toList())
     }
 
+    @Test fun holdsHome() {
+        remote.holdHome("aToken")
+        assertEquals(listOf(
+            "/v1/FireTV?action=home {\"keyActionType\":\"keyDown\"} aToken",
+            "/v1/FireTV?action=home {\"keyActionType\":\"keyUp\"} aToken"), asked.toList())
+    }
+
     @Test fun everyKeyIsKnown() = TvRemote.KEYS.forEach { remote.press(it, "aToken") }
 
     @Test fun sayWhenTheTvForgotUs() {

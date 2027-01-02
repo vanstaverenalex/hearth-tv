@@ -76,7 +76,7 @@ object HomeLink {
     /** False when the PIN was wrong. Off the main thread. */
     fun usePin(ctx: Context, pin: String): Boolean {
         val t = remote.token(pin) ?: return false
-        prefs(ctx).edit().putString("remote_token", t).apply()
+        prefs(ctx).edit().putString("remote_token", t).remove("quick_way").apply()
         sendInfoAgain()
         return true
     }
@@ -111,6 +111,59 @@ object HomeLink {
             else -> throw IllegalStateException("On the TV, open Settings, Phone control, Full remote.")
         }
         return "OK"
+    }
+
+    /**
+     * Opens Fire TV's own side panel (picture, sound, sleep). Amazon has no open door to it for apps, so try the
+     * ways there are, harmless ones first, and remember which one worked here. The full Settings screen is the
+     * fallback, because that one always opens.
+     */
+    private fun quickSettings(s: AccessibilityService): String {
+        onMain { wake(s); "" }
+        val p = prefs(s)
+        val token = p.getString("remote_token", null)
+        fun shown(since: Long, ms: Long): Boolean {
+            val until = SystemClock.uptimeMillis() + ms
+            while (SystemClock.uptimeMillis() < until) { if (HomeWatcher.quickSettingsAt >= since) return true; Thread.sleep(50) }
+            return false
+        }
+        val known = p.getString("quick_way", null)
+        for (way in listOf("panel", "screen", "hold")) {
+            if (known != null && known != way) continue
+            val since = System.currentTimeMillis()
+            val ok = try {
+                when (way) {
+                    "panel" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS); shown(since, 800) }
+                    "screen" -> {
+                        s.startActivity(Intent().setClassName("com.amazon.tv.quicksettings.ui", "com.amazon.tv.quicksettings.ui.StartQSUIActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        shown(since, 1200)
+                    }
+                    else -> if (token == null) false else {
+                        remote.holdHome(token)
+                        // If the TV took it as a plain Home press, Amazon's home shows up instead.
+                        shown(since, 1500) || HomeWatcher.amazonHomeAt < since
+                    }
+                }
+            } catch (e: Exception) { Diag.log(s, "quick settings: $way: $e"); false }
+            Diag.log(s, "quick settings: $way ${if (ok) "worked" else "didn't"}")
+            if (ok) { p.edit().putString("quick_way", way).apply(); return "Quick settings are open" }
+        }
+        // What worked before may have been a bad moment: look again next time.
+        if (known == null) p.edit().putString("quick_way", "settings").apply() else if (known != "settings") p.edit().remove("quick_way").apply()
+        return onMain {
+            HomeWatcher.noteLaunch(s, "com.amazon.tv.settings.v2", true)
+            s.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Opened the TV's Settings"
+        }
+    }
+
+    /** Level 0 to 100, or a step. Stays that way for the mode (light or dark) Vale is in. */
+    private fun brightness(s: AccessibilityService, c: JSONObject): String {
+        val now = Display.brightness(s) ?: throw IllegalStateException("This TV doesn't let apps change the brightness.")
+        val to = if (c.has("by")) now + c.getInt("by") else c.getInt("level")
+        val after = Display.setBrightness(s, Display.isDark(Prefs(s), null), to.coerceIn(0, 100))
+        Diag.log(s, "link: brightness $now -> $to, now $after")
+        return "Brightness $after"
     }
 
     private val WITHOUT_PIN = listOf("back", "play", "rewind", "forward", "volume_up", "volume_down", "mute")
@@ -177,7 +230,12 @@ object HomeLink {
                 }
                 done = try { answer(id, true, when (c.optString("do")) {
                     "volume", "volume_step" -> volume(s, c)
-                    "key" -> if (c.getString("key") == "home") onMain { act(s, JSONObject().put("do", "home")) } else press(s, c.getString("key"))
+                    "key" -> when (val k = c.getString("key")) {
+                        "home" -> onMain { act(s, JSONObject().put("do", "home")) }
+                        "quick_settings" -> quickSettings(s)
+                        else -> press(s, k)
+                    }
+                    "brightness", "brightness_step" -> brightness(s, c)
                     "talk" -> onMain { talk(c) }
                     "ask" -> onAsk?.invoke(c.getString("text")) ?: throw IllegalStateException("This TV doesn't know that one.")
                     "on" -> { remote.wake(); onMain { act(s, c) } }
@@ -277,6 +335,7 @@ object HomeLink {
             .put("screen", (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive)
             .put("app", foreground)
             .put("muted", audio.isStreamMute(AudioManager.STREAM_MUSIC))
+            .apply { Display.brightness(ctx)?.let { put("brightness", it) } }
             .apply { if (!audio.isVolumeFixed) put("volume", Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max)) }
     }
 
@@ -289,8 +348,8 @@ object HomeLink {
         val list = JSONArray()
         for (a in apps) list.put(JSONObject().put("id", a.pkg).put("name", a.label))
         return JSONObject().put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT).put("apps", list)
-            .put("keys", JSONArray((if (fullRemote(ctx)) TvRemote.KEYS else WITHOUT_PIN) + "home"))
-            .put("can", JSONArray(listOf("ask", "talk")))
+            .put("keys", JSONArray((if (fullRemote(ctx)) TvRemote.KEYS else WITHOUT_PIN) + listOf("home", "quick_settings")))
+            .put("can", JSONArray(listOfNotNull("ask", "talk", "brightness".takeIf { Display.brightness(ctx) != null })))
     }
 
     private fun token(ctx: Context): String = synchronized(this) {

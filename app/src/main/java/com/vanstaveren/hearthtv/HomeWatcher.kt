@@ -20,6 +20,8 @@ class HomeWatcher : AccessibilityService() {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         val seen = ++windowsSeen
+        if (QUICK_SETTINGS.containsMatchIn("$pkg/${event.className}")) quickSettingsAt = System.currentTimeMillis()
+        if (pkg in AMAZON_HOMES) amazonHomeAt = System.currentTimeMillis()
         if (pkg == HomeLink.foreground) launchedAppSeen = true
         if (pkg !in AMAZON_HOMES) return
         val cls = event.className?.toString().orEmpty()
@@ -130,6 +132,13 @@ class HomeWatcher : AccessibilityService() {
                 "detail|dialog|alexa|voice|account|parental|update|ota|keyboard|ime|purchase|login|signin|" +
                 "screensaver|ambient|photo|apps|library|manage|error|toast|popup|overlay|transition|splash|loading"
         )
+
+        /** Fire TV's side panel: its own app, or on older versions a screen of the Settings app. */
+        private val QUICK_SETTINGS = Regex("(?i)quicksettings|settings.*hud")
+        @Volatile var quickSettingsAt = 0L
+            private set
+        @Volatile var amazonHomeAt = 0L
+            private set
 
         /** True while our own screen is the one showing. */
         @Volatile var hearthInFront = false

@@ -66,6 +66,13 @@ class TvRemote(
         Unit
     }
 
+    /** Home held down, as on the remote: Fire TV opens its quick settings. */
+    fun holdHome(token: String) = started {
+        post("/v1/FireTV?action=home", """{"keyActionType":"keyDown"}""", token)
+        try { Thread.sleep(900) } finally { post("/v1/FireTV?action=home", """{"keyActionType":"keyUp"}""", token) }
+        Unit
+    }
+
     private fun scan(way: String) = """{"direction":"$way","durationInSeconds":"10","speed":"1"}"""
 
     /** Runs the request; if nothing is listening yet, wakes the service and tries again for a few seconds. */
