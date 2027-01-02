@@ -838,6 +838,43 @@ class MainActivity : Activity() {
             listOf(p.detail, p.desc).filter { it.isNotBlank() }.joinToString(". ").replace("  \u00b7  ", ", "), p.art)
     }
 
+    @Volatile private var titles: List<Picks.Title> = emptyList()
+
+    private fun loadTitles() {
+        if (titles.isNotEmpty()) return
+        voiceWorker.execute {
+            if (titles.isEmpty()) { titles = Picks.load(this); Diag.log(this, "picks: ${titles.size} titles") }
+            ui.post { if (page == Page.VALE && saidText.text.isNullOrBlank() && titles.isNotEmpty()) showAnswer("", brain.hello(world())) }
+        }
+    }
+
+    /** Opens a film or show in its app. If the app won't take the title, it still opens, and the name is on screen to search for. */
+    private fun play(a: Brain.Act.Play) {
+        val plain = packageManager.getLeanbackLaunchIntentForPackage(a.pkg) ?: packageManager.getLaunchIntentForPackage(a.pkg)
+        if (plain == null) { toast("That app isn't on this TV"); return }
+        val hulu = a.pkg == HomeWatcher.HULU
+        val ready = HomeWatcher.huluReady()
+        HomeWatcher.noteLaunch(this, a.pkg, amazonUi = false)
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse(a.link)).setPackage(a.pkg)
+        if (a.pkg == "com.netflix.ninja") link.putExtra("source", "30")       // Netflix ignores title links without this
+        val takes = link.resolveActivity(packageManager) != null
+        Diag.log(this, "play ${a.title} -> ${a.link}${if (takes) "" else " (the app doesn't take links)"}")
+        launchSoon {
+            try {
+                if (takes && hulu && !ready) {
+                    startActivity(plain.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); HomeWatcher.channelWhenReady(this, link)
+                    Toast.makeText(this, "Opening Hulu. Pick your profile and ${a.title} will come up", Toast.LENGTH_LONG).show()
+                } else {
+                    startActivity((if (takes) link else plain).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    if (!takes) Toast.makeText(this, "Search for ${a.title}", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                Diag.log(this, "play failed: $e")
+                try { startActivity(plain.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); Toast.makeText(this, "Search for ${a.title}", Toast.LENGTH_LONG).show() } catch (_: Exception) { toast("Couldn't open that"); panel.start() }
+            }
+        }
+    }
+
     private fun watch(ch: Guide.Channel) {
         val hulu = HomeWatcher.HULU
         val link = ch.hulu
@@ -887,7 +924,7 @@ class MainActivity : Activity() {
 
     private var thinking = 0
 
-    private fun world() = Brain.World(allApps.filter { it.pkg !in prefs.hidden }, weather, lineup, favChannels())
+    private fun world() = Brain.World(allApps.filter { it.pkg !in prefs.hidden }, weather, lineup, favChannels(), titles)
 
     private fun openVale() {
         thinking++
@@ -897,6 +934,7 @@ class MainActivity : Activity() {
         setNav(Page.VALE)
         valeRows.focusRow(0)
         if (lineup == null) loadGuide()
+        loadTitles()
         startListening()
     }
 
@@ -952,6 +990,7 @@ class MainActivity : Activity() {
         when (a) {
             is Brain.Act.Open -> allApps.firstOrNull { it.pkg == a.pkg }?.let { open(it) }
             is Brain.Act.Watch -> lineup?.channels?.firstOrNull { it.id == a.channelId }?.let { watch(it) }
+            is Brain.Act.Play -> play(a)
             is Brain.Act.Mode -> { prefs.mode = a.mode; shotDark = null; applyMode(true) }
             is Brain.Act.NextScene -> { Scenes.nextHomeScene(this, dark); goHome(); fetchScenes() }
             is Brain.Act.Guide -> openGuide()

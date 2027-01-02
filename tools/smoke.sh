@@ -65,7 +65,7 @@ go --es hearth_open vale --es hearth_shot dark
 shot vale-growing 0
 shot vale 2
 i=0
-for q in "whats the weather" "what is on right now" "is there a game on" "what is on espn" "will it snow tomorrow" "sing me a song"; do
+for q in "whats the weather" "what is on right now" "is there a game on" "what is on espn" "will it snow tomorrow" "sing me a song" "something funny" "a movie for the kids"; do
   i=$((i+1)); adb shell "am start -n $ACT --es hearth_open vale --es hearth_shot dark --es vale_say '$q'" >/dev/null
   if [ $i = 1 ]; then shot vale-thinking 0; fi
   shot "vale-$i" 3

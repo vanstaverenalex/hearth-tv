@@ -9,11 +9,13 @@ import java.util.Locale
  * It works out what was meant (loosely, typos included), answers from what the TV already knows
  * (installed apps, the forecast, the live guide), and says so plainly when it doesn't know.
  */
-class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
+class Brain(private val luck: java.util.Random = java.util.Random(), private val now: () -> Long = { System.currentTimeMillis() }) {
 
     sealed class Act {
         class Open(val pkg: String) : Act()
         class Watch(val channelId: String) : Act()
+        /** One film or show, in the app that has it. */
+        class Play(val pkg: String, val link: String, val title: String) : Act()
         class Ask(val text: String) : Act()
         class Mode(val mode: String) : Act()
         object NextScene : Act()
@@ -27,13 +29,16 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
     /** [auto] is done straight away, after the reply has been shown for a moment. */
     class Answer(val say: String, val items: List<Item> = emptyList(), val hint: String = ASK, val auto: Act? = null, val knew: Boolean = true)
 
-    class World(val apps: List<AppEntry>, val weather: WeatherNow?, val lineup: Guide.Lineup?, val favorites: Set<String> = emptySet())
+    class World(val apps: List<AppEntry>, val weather: WeatherNow?, val lineup: Guide.Lineup?, val favorites: Set<String> = emptySet(), val titles: List<Picks.Title> = emptyList())
 
     private var last: Answer? = null
+    private var wish: Picks.Wish? = null          // the last thing asked for, so "something else" works
+    private val offered = LinkedHashSet<String>()
 
     fun hello(w: World): Answer {
         val items = ArrayList<Item>()
         items += Item("What's on right now?", act = Act.Ask("What's on right now?"))
+        if (w.titles.isNotEmpty()) items += Item("Pick a movie", act = Act.Ask("Pick a movie"))
         items += Item("What's the weather?", act = Act.Ask("What's the weather?"))
         w.apps.firstOrNull { it.pkg == "com.hulu.plus" }?.let { items += Item("Open ${it.label}", act = Act.Ask("Open ${it.label}")) }
         items += Item("Is there a game on?", act = Act.Ask("Is there a game on?"))
@@ -59,7 +64,7 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         if (words.size <= 3 && has("thanks", "thank", "thx")) return Answer("Anytime.", hello(w).items)
         if (words.size <= 3 && has("hi", "hello", "hey", "howdy")) return Answer("Hi there. What can I find for you?", hello(w).items)
         if (has("what can you do", "help me", "how do you work") || q == "help")
-            return Answer("I can open apps, check the weather, and find what's on live TV.", hello(w).items)
+            return Answer("I can pick a movie or show, open apps, check the weather, and find what's on live TV.", hello(w).items)
 
         if (has("dark mode", "night mode", "dark theme") || (has("dark") && has("switch", "turn", "make", "go"))) return Answer("Switching to dark.", auto = Act.Mode("dark"))
         if (has("light mode", "day mode", "light theme") || (words.contains("light") && has("switch", "turn", "make", "go"))) return Answer("Switching to light.", auto = Act.Mode("light"))
@@ -89,6 +94,11 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         val asking = !verb && words[0] in setOf("is", "are", "any", "when", "does", "do", "anything")
         if (ch != null && !asksWhatsOn && !asking && (verb || rest.size <= 3)) return Answer("Putting on ${ch.name}.", auto = Act.Watch(ch.id))
 
+        picks(q, words, w, asksWhatsOn)?.let { return it }
+        // A film or show by its full name, when it's more than one plain word ("the game" is a question about sports)
+        val named = title(rest, w)
+        if (named != null && !asksWhatsOn && !asking && rest.count { it !in ARTICLES } >= 2) return play(named, verb, w)
+
         // A show by name, if it's in today's guide
         if (!asksWhatsOn || rest.size >= 2) show(rest, w)?.let { return it }
 
@@ -102,6 +112,7 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         if (has("documentary", "documentaries", "nature", "history", "science")) return kind("docs", "Here are some real-life ones on now.", "No documentaries are on right now.", w)
         if (asksWhatsOn || has("bored", "something to watch", "watch something", "recommend", "suggest", "surprise")) return whatsOn(later, w)
 
+        if (named != null && !asksWhatsOn) return play(named, verb, w)
         if (verb && rest.isNotEmpty()) return Answer("I couldn't find \u201c${rest.joinToString(" ")}\u201d in your apps or on live TV today.", hello(w).items)
         return Answer("I'm not sure what you mean. Try one of these, or say it another way.", hello(w).items, knew = false)
     }
@@ -110,6 +121,7 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         is Act.Ask -> answer(a.text, w)
         is Act.Watch -> Answer("Putting on ${it.title}.", auto = a)
         is Act.Open -> Answer("Opening ${it.title}.", auto = a)
+        is Act.Play -> Answer("Opening ${a.title}.", auto = a)
         else -> Answer("Done.", auto = a)
     }
 
@@ -259,8 +271,77 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         val t = now()
         val on = l.channels.filter { it.category == "movies" || it.category == "entertainment" }.mapNotNull { c ->
             airing(w, c)?.takeIf { p -> !p.gap && p.detail.isBlank() && p.end - p.start >= 80 * 60_000L && p.end - t > 20 * 60_000L }?.let { c to it } }.distinctBy { it.second.title }.take(3)
-        if (on.isEmpty()) return Answer("I don't see a movie on live TV right now. Picking from your streaming apps is something I'm still learning.", hello(w).items)
-        return Answer("These movies are on live TV now. Your streaming apps are next on my list to learn.", on.map { live(it.first, it.second) })
+        if (on.isEmpty()) return Answer("I don't see a movie on live TV right now.", hello(w).items)
+        return Answer("These movies are on live TV now.", on.map { live(it.first, it.second) })
+    }
+
+    // ------------------------------------------------------------------ films and shows on the apps
+
+    private fun picks(q: String, words: List<String>, w: World, asksWhatsOn: Boolean): Answer? {
+        if (w.titles.isEmpty()) return null
+        fun says(vararg any: String) = any.any { k -> if (' ' in k) k in q else words.contains(k) }
+        val again = wish != null && words.size <= 6 && says("something else", "anything else", "other ones", "more", "another", "others", "different", "none of those", "seen those", "seen them", "next")
+        if (again) return offer(wish!!, w, true)
+
+        val film = says("movie", "movies", "film", "films", "flick"); val show = says("series", "sitcom", "sitcoms", "binge", "tv show", "tv shows", "shows") || says("show") && says("a", "good", "new")
+        val pick = says("something", "recommend", "suggest", "suggestion", "suggestions", "surprise", "pick", "bored", "what should", "what to watch", "what can we watch", "what can i watch", "in the mood")
+        val moods = MOODS.filter { (_, said) -> said.any { says(it) } }.keys.toMutableSet()
+        val kids = says("kids", "kid", "family", "children", "toddler", "toddlers", "for the girls", "for the boys")
+        val like = Regex("\\b(?:like|similar to) (.+)").find(q)?.groupValues?.get(1)?.split(' ')?.let { title(it, w) }
+        val service = Picks.SERVICES.firstOrNull { s -> says(clean(s.name)) || says(s.id) }
+        // "the news", "a game", "cartoons on now": live TV answers those
+        if (asksWhatsOn || says("on now", "right now", "live", "channel", "news", "game", "games", "sports")) return null
+        if (!(film || show || pick || like != null) || !(film || show || like != null || moods.isNotEmpty() || kids || service != null || pick)) return null
+        if (film && says("any", "on") && service == null && moods.isEmpty() && !pick && w.lineup != null && says("movies on", "movie on", "film on", "films on")) return null
+        val decade = Regex("\\b(?:19)?([2-9]0)s\\b").find(q)?.groupValues?.get(1)?.toInt()
+        val thisYear = java.util.Calendar.getInstance().apply { timeInMillis = now() }.get(java.util.Calendar.YEAR)
+        return offer(Picks.Wish(moods, if (film && !show) false else if (show && !film) true else null, kids, service?.id,
+            if (says("short", "quick", "not too long")) 95 else if (says("under 2 hours", "under two hours", "less than two hours", "less than 2 hours")) 119 else 0,
+            if (decade != null) 1900 + decade else if (says("new", "newer", "recent", "latest")) thisYear - 4 else 0,
+            if (decade != null) 1909 + decade else if (says("old", "older", "classic", "classics")) 1995 else 9999, like?.name), w, false)
+    }
+
+    private fun offer(wi: Picks.Wish, w: World, again: Boolean): Answer {
+        val pkgs = w.apps.mapTo(HashSet()) { it.pkg }
+        var got = Picks.choose(w.titles, wi, pkgs, offered, luck)
+        if (got.isEmpty() && offered.isNotEmpty()) { offered.clear(); got = Picks.choose(w.titles, wi, pkgs, offered, luck) }      // been through them all
+        wish = wi
+        val app = Picks.SERVICES.firstOrNull { it.id == wi.service }
+        if (got.isEmpty()) return if (app != null && app.pkgs.none { it in pkgs }) Answer("${app.name} isn't on this TV.", hello(w).items)
+            else Answer("I couldn't think of one like that. Try asking for just a mood, like \u201csomething funny\u201d.", hello(w).items)
+        offered += got.map { it.name }; while (offered.size > 300) offered.remove(offered.first())
+        val what = when (wi.show) { false -> "movies"; true -> "shows"; else -> "ideas" }
+        val kind = wi.moods.firstOrNull()?.let { SPOKEN[it] ?: it }
+        val say = when {
+            again -> "How about these?"
+            wi.like != null -> "If you like ${wi.like}, try these."
+            wi.kids -> "These are good for the kids."
+            kind != null -> "Here are some $kind $what."
+            else -> "Here are some $what to try."
+        }
+        return Answer(say, got.map { card(it, pkgs, wi.service) }, "Say \u201csomething else\u201d for more")
+    }
+
+    private fun card(t: Picks.Title, pkgs: Set<String>, only: String? = null): Item {
+        val s = Picks.where(t, pkgs, only)!!
+        val length = if (t.minutes >= 60) "${t.minutes / 60} h" + (if (t.minutes % 60 > 0) " ${t.minutes % 60} min" else "") else if (t.minutes > 0) "${t.minutes} min" else ""
+        return Item(t.name, listOf(if (t.show) "Show from ${t.year}" else "${t.year}", length, if (t.rated.isNotEmpty()) "rated ${t.rated}" else "", if (t.critics > 0) "${t.critics}% from critics" else "")
+            .filter { it.isNotEmpty() }.joinToString(", "), s.name, Act.Play(s.pkgs.first { it in pkgs }, s.link(t.on.getValue(s.id)), t.name))
+    }
+
+    /** A title by its whole name, if one of this TV's apps should have it. */
+    private fun title(said: List<String>, w: World): Picks.Title? {
+        val key = said.filter { it !in ARTICLES }.joinToString("")
+        if (key.length < 2 || w.titles.isEmpty()) return null
+        val pkgs = w.apps.mapTo(HashSet()) { it.pkg }
+        val same = w.titles.filter { t -> clean(t.name).split(' ').filter { it !in ARTICLES }.joinToString("") == key }
+            .ifEmpty { if (key.length < 7) emptyList() else w.titles.filter { t -> clean(t.name).split(' ').filter { it !in ARTICLES }.joinToString("").let { it.length >= 7 && it[0] == key[0] && edits(it, key) <= 1 } } }
+        return same.filter { Picks.where(it, pkgs) != null }.maxByOrNull { it.fame }
+    }
+
+    private fun play(t: Picks.Title, now: Boolean, w: World): Answer {
+        val i = card(t, w.apps.mapTo(HashSet()) { it.pkg })
+        return if (now) Answer("Opening ${t.name} on ${i.meta}.", auto = i.act) else Answer("${t.name} should be on ${i.meta}.", listOf(i))
     }
 
     private fun kind(cat: String, yes: String, no: String, w: World): Answer {
@@ -320,6 +401,15 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         private val OPEN_WORDS = setOf("open", "launch", "start", "play", "watch", "go", "put", "turn", "load", "run", "pull", "tune", "switch")
         private val LEAD_WORDS = setOf("can", "could", "would", "will", "you", "please", "hey", "ok", "okay", "vale", "i", "we", "id", "lets", "let", "us", "want", "wanna", "need", "like", "to", "just",
             "open", "launch", "start", "play", "watch", "go", "put", "turn", "load", "run", "pull", "up", "on", "tune", "switch", "find", "show", "me", "give", "when", "is", "does", "whens", "what", "whats", "channel")
+        private val ARTICLES = setOf("the", "a", "an", "and", "of")
+        private val MOODS = mapOf(
+            "funny" to listOf("funny", "comedy", "comedies", "laugh", "hilarious", "silly", "sitcom", "sitcoms"), "scary" to listOf("scary", "horror", "spooky", "creepy", "ghost"),
+            "action" to listOf("action", "adventure", "exciting", "explosions"), "thriller" to listOf("thriller", "thrillers", "suspense", "mystery", "mysteries", "crime", "detective"),
+            "romance" to listOf("romantic", "romance", "love story", "date night", "romcom", "rom com"), "scifi" to listOf("sci fi", "scifi", "science fiction", "space", "aliens"),
+            "fantasy" to listOf("fantasy", "magic", "dragons"), "drama" to listOf("drama", "dramas", "serious", "sad"), "true" to listOf("documentary", "documentaries", "true story", "true crime"),
+            "animated" to listOf("animated", "cartoon", "cartoons", "anime", "animation"), "superhero" to listOf("superhero", "superheroes", "super hero", "marvel"),
+            "christmas" to listOf("christmas"), "music" to listOf("musical", "musicals"), "war" to listOf("war"), "western" to listOf("western", "westerns", "cowboy"))
+        private val SPOKEN = mapOf("scifi" to "sci-fi", "romance" to "romantic", "true" to "true", "music" to "musical", "christmas" to "Christmas", "war" to "war", "thriller" to "suspenseful")
         private val FILLER = setOf("please", "app", "now", "for", "me", "us", "right", "up", "tv", "vale")
         private val SHOW_FILLER = setOf("on", "is", "the", "when", "what", "whats", "time", "channel", "tonight", "today", "later", "come", "comes", "air", "airing", "show", "live", "good", "anything", "there", "any", "a", "something", "to", "put", "watch", "playing", "next")
         private val ALIASES = mapOf(

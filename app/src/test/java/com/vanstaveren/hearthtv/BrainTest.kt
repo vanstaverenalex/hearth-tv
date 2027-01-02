@@ -29,7 +29,7 @@ class BrainTest {
                 "cnn" to listOf(pr(at(19, 0), at(20, 0), "Erin Burnett OutFront")),
                 "tcm" to listOf(pr(at(19, 0), at(21, 15), "Casablanca")),
             ), t0))
-    private val brain = Brain { t0 }
+    private val brain = Brain(java.util.Random(1)) { t0 }
     private fun ask(q: String) = brain.ask(q, world)
     private fun opens(q: String, pkg: String) = assertEquals(q, pkg, (ask(q).auto as? Brain.Act.Open)?.pkg)
     private fun tunes(q: String, id: String) = assertEquals(q, id, (ask(q).auto as? Brain.Act.Watch)?.channelId)
@@ -56,6 +56,46 @@ class BrainTest {
         says("when is jeopardy on", "Jeopardy! is on ABC now"); says("when does shark tank come on", "8:00 PM"); says("is bluey on", "Bluey")
         says("anything for the kids", "kids"); says("put on the news", "news"); says("any good movies", "live TV")
         assertEquals("Casablanca", ask("any movies on").items.first().title)
+    }
+
+    private val shelf = listOf(
+        Picks.Title("Frozen", 2013, minutes = 102, rated = "PG", critics = 90, fame = 110, kids = true, moods = setOf("family", "animated", "music", "fantasy"), on = mapOf("disney" to "f", "netflix" to "1")),
+        Picks.Title("Moana", 2016, minutes = 107, rated = "PG", critics = 95, fame = 80, kids = true, moods = setOf("family", "animated", "music"), on = mapOf("disney" to "m")),
+        Picks.Title("Home Alone", 1990, minutes = 103, rated = "PG", critics = 66, fame = 70, kids = true, moods = setOf("funny", "christmas", "family"), on = mapOf("disney" to "h")),
+        Picks.Title("Alien", 1979, minutes = 117, rated = "R", critics = 93, fame = 90, moods = setOf("scary", "scifi"), on = mapOf("hulu" to "movie/a")),
+        Picks.Title("Scary Movie", 2000, minutes = 88, rated = "R", critics = 51, fame = 60, moods = setOf("scary", "funny"), on = mapOf("hulu" to "movie/s")),
+        Picks.Title("Airplane!", 1980, minutes = 88, rated = "PG", critics = 97, fame = 60, moods = setOf("funny"), on = mapOf("hulu" to "movie/p")),
+        Picks.Title("The Bear", 2022, show = true, fame = 40, moods = setOf("funny", "drama"), on = mapOf("hulu" to "series/b")),
+        Picks.Title("The Game", 1997, minutes = 129, rated = "R", critics = 77, fame = 50, moods = setOf("thriller"), on = mapOf("netflix" to "2")),
+        Picks.Title("Elsewhere Only", 2020, fame = 500, moods = setOf("funny"), on = mapOf("peacock" to "x")))
+    private val full = Brain.World(world.apps, world.weather, world.lineup, emptySet(), shelf)
+    private fun picks(q: String) = brain.ask(q, full).let { a -> assertEquals("$q -> ${a.say}", null, a.auto); a.items.map { it.title } }
+    private fun plays(q: String, title: String) = assertEquals(q, title, (brain.ask(q, full).auto as? Brain.Act.Play)?.title)
+
+    @Test fun picksByMood() {
+        assertTrue(picks("something funny").let { "Airplane!" in it && "Elsewhere Only" !in it })
+        assertEquals(listOf("Alien"), picks("pick a scary movie"))
+        assertEquals(setOf("Frozen", "Moana", "Home Alone"), Brain(java.util.Random(1)) { t0 }.ask("a movie for the kids", full).items.map { it.title }.toSet())
+        assertEquals(listOf("The Bear"), Brain(java.util.Random(1)) { t0 }.ask("recommend a good series", full).items.map { it.title })
+        assertEquals(listOf("Airplane!"), Brain(java.util.Random(1)) { t0 }.ask("a funny movie on hulu from the 80s", full).items.map { it.title })
+        assertEquals("Moana", Brain(java.util.Random(1)) { t0 }.ask("something like frozen", full).items.first().title)
+        assertEquals(3, Brain(java.util.Random(1)) { t0 }.ask("what should we watch tonight", full).items.size)
+    }
+
+    @Test fun somethingElseMeansOthers() {
+        val first = picks("pick a movie"); val second = picks("something else")
+        assertEquals(3, first.size); assertTrue(second.isNotEmpty() && second.none { it in first })
+    }
+
+    @Test fun playsByName() {
+        plays("play home alone", "Home Alone"); plays("put on frozen", "Frozen"); plays("watch the bear", "The Bear"); plays("play airplane", "Airplane!")
+        val a = brain.ask("play moana", full).auto as Brain.Act.Play
+        assertEquals("com.disney.disneyplus", a.pkg); assertEquals("https://www.disneyplus.com/browse/m", a.link)
+    }
+
+    @Test fun picksLeaveTheRestAlone() {
+        for (q in listOf("is there a game on", "put on the game", "whats on espn", "put on the news", "is bluey on", "open hulu", "turn on abc", "will it snow tomorrow", "any movies on", "whats on right now"))
+            assertEquals(q, Brain(java.util.Random(1)) { t0 }.ask(q, world).say, Brain(java.util.Random(1)) { t0 }.ask(q, full).say)
     }
 
     @Test fun oldGamesArentOn() {
