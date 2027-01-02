@@ -65,6 +65,10 @@ class HomeWatcher : AccessibilityService() {
      */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) okInHulu(this)
+            else if (code == KeyEvent.KEYCODE_BACK) dropChannel()
+        }
         if (code == KeyEvent.KEYCODE_HOME && event.action == KeyEvent.ACTION_DOWN) {
             homePressedAt = System.currentTimeMillis()
             amazonUiOpen = false
@@ -115,12 +119,52 @@ class HomeWatcher : AccessibilityService() {
         fun noteLaunch(ctx: Context, pkg: String, amazonUi: Boolean) {
             launchedAt = System.currentTimeMillis()
             amazonUiOpen = amazonUi
+            dropChannel()
+            if (pkg != HULU) huluReadyAt = 0L          // other apps push Hulu out of this TV's small memory
             HomeLink.foreground = pkg
             Diag.log(ctx, "launch $pkg${if (amazonUi) " (Amazon screen)" else ""}")
         }
 
+        // ---- Channels in Hulu. A channel link only works once Hulu is open and a profile is picked; sent to a
+        // closed Hulu it ends on "We're having trouble loading this" (seen on the TV). So a closed Hulu is opened
+        // normally first, and the channel follows a few seconds after the profile is picked.
+
+        const val HULU = "com.hulu.plus"
+        private const val READY_FOR = 60 * 60_000L      // after this long in the background, don't count on Hulu still being open
+        private const val STARTING = 5_000L             // OK presses this soon are before "Who's watching?" shows
+        private const val AFTER_PROFILE = 8_000L
+        private const val NO_PROFILE_ASKED = 30_000L    // Hulu was still open after all, or didn't ask
+
+        private val later = android.os.Handler(android.os.Looper.getMainLooper())
+        private var huluReadyAt = 0L
+        private var sendChannel: Runnable? = null
+
+        fun huluReady() = huluReadyAt > 0 && System.currentTimeMillis() - huluReadyAt < READY_FOR
+
+        /** Call after opening Hulu normally. */
+        fun channelWhenReady(ctx: Context, link: Intent) {
+            val app = ctx.applicationContext
+            dropChannel()
+            sendChannel = Runnable {
+                sendChannel = null
+                huluReadyAt = System.currentTimeMillis()
+                Diag.log(app, "hulu ready, sending channel ${link.data}")
+                try { app.startActivity(link.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { Diag.log(app, "channel failed: $e") }
+            }.also { later.postDelayed(it, NO_PROFILE_ASKED) }
+        }
+
+        private fun okInHulu(ctx: Context) {
+            if (HomeLink.foreground != HULU || hearthInFront) return
+            val now = System.currentTimeMillis()
+            if (now - launchedAt < STARTING) return
+            huluReadyAt = now
+            sendChannel?.let { Diag.log(ctx, "profile picked"); later.removeCallbacks(it); later.postDelayed(it, AFTER_PROFILE) }
+        }
+
+        private fun dropChannel() { sendChannel?.let { later.removeCallbacks(it) }; sendChannel = null }
+
         /** Hearth is in front again. */
-        fun noteHearthShown() { hearthInFront = true; HomeLink.foreground = ""; amazonUiOpen = false; launchedAt = 0L }
+        fun noteHearthShown() { dropChannel(); hearthInFront = true; HomeLink.foreground = ""; amazonUiOpen = false; launchedAt = 0L }
 
         /** Live / Guide / TV buttons found on Fire TV and smart-TV remotes. */
         val GUIDE_KEYS = setOf(KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV, KeyEvent.KEYCODE_DVR, KeyEvent.KEYCODE_LAST_CHANNEL)

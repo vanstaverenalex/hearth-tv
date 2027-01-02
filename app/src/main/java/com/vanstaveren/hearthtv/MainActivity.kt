@@ -807,13 +807,25 @@ class MainActivity : Activity() {
     }
 
     private fun watch(ch: Guide.Channel) {
-        val hulu = "com.hulu.plus"
+        val hulu = HomeWatcher.HULU
         val link = ch.hulu
         val intent = if (link != null) Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(hulu)
             else packageManager.getLeanbackLaunchIntentForPackage(hulu) ?: packageManager.getLaunchIntentForPackage(hulu)
+        val wasReady = HomeWatcher.huluReady()
         HomeWatcher.noteLaunch(this, hulu, amazonUi = false)
         Diag.log(this, "watch ${ch.id} -> ${link ?: "(Hulu home)"}")
         if (intent == null) { toast("Hulu isn't installed on this TV"); return }
+        val plain = packageManager.getLeanbackLaunchIntentForPackage(hulu) ?: packageManager.getLaunchIntentForPackage(hulu)
+        if (link != null && plain != null && !wasReady) {
+            launchSoon {
+                try {
+                    startActivity(plain.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    HomeWatcher.channelWhenReady(this, intent)
+                    Toast.makeText(this, "Opening Hulu. Pick your profile and ${ch.name} will start", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) { Diag.log(this, "opening Hulu failed: $e"); toast("Couldn't open Hulu"); panel.start() }
+            }
+            return
+        }
         launchSoon {
             try {
                 // Tested on the TV: while Hulu is open (profile picked) this link tunes straight to the channel.
@@ -823,7 +835,6 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 Diag.log(this, "watch link failed: $e")
                 try {
-                    val plain = packageManager.getLeanbackLaunchIntentForPackage(hulu) ?: packageManager.getLaunchIntentForPackage(hulu)
                     if (plain != null) startActivity(plain.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else { toast("Hulu isn't installed on this TV"); panel.start() }
                 } catch (_: Exception) { panel.start() }
             }
