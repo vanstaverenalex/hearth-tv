@@ -34,7 +34,7 @@ def each(name, body, take):
     ids = list(items)
     for at in range(0, len(ids), 400):
         for r in q(f'SELECT ?i ?v WHERE {{ VALUES ?i {{ {" ".join("wd:" + i for i in ids[at:at + 400])} }} {body} }}'):
-            take(items[r['i'].split('/')[-1]], r['v'])
+            if 'genid' not in r['v']: take(items[r['i'].split('/')[-1]], r['v'])      # "unknown value" on Wikidata
         time.sleep(0.5)
     print(name, 'done', flush=True)
 
