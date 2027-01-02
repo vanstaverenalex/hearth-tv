@@ -19,12 +19,28 @@ class HomeWatcher : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
+        val seen = ++windowsSeen
+        if (pkg == HomeLink.foreground) launchedAppSeen = true
         if (pkg !in AMAZON_HOMES) return
         val cls = event.className?.toString().orEmpty()
         val now = System.currentTimeMillis()
         val decision = decide(cls, now)
         Diag.log(this, "window $pkg/$cls → $decision")
-        if (decision != "take") return
+        if (decision.startsWith("wait")) {
+            // Amazon's home also flashes by while an app or Settings opens. If nothing follows it, it really is home.
+            val launch = launchedAt
+            handler.postDelayed({
+                if (seen == windowsSeen && launch == launchedAt && !hearthInFront) { Diag.log(this, "Amazon home stayed, taking over"); takeOver() }
+            }, if (amazonUiOpen) 1500L else 3000L)
+            return
+        }
+        if (decision == "take") takeOver()
+    }
+
+    private var windowsSeen = 0
+
+    private fun takeOver() {
+        val now = System.currentTimeMillis()
         if (now - lastLaunch < 800) return
         lastLaunch = now
         amazonUiOpen = false
@@ -53,6 +69,12 @@ class HomeWatcher : AccessibilityService() {
     private fun decide(cls: String, now: Long): String {
         if (now - homePressedAt < 4000) return "take"                     // Home button: always ours
         if (now < pausedUntil(this)) return "skip:paused"
+        // Fire OS never tells us about the Home button itself (TV report, 2027-01-01), so go by Amazon's home appearing.
+        if (AMAZON_HOME_SCREEN.containsMatchIn(cls)) return when {
+            amazonUiOpen -> "wait:amazon-ui-open"
+            now - launchedAt < 20_000 && !launchedAppSeen -> "wait:app-starting"
+            else -> "take"
+        }
         if (amazonUiOpen && now - launchedAt < 15 * 60_000L) return "skip:amazon-ui-open"
         if (now - launchedAt < 20_000) return "skip:app-starting"          // Fire OS shows launcher frames while an app loads
         if (NOT_HOME.containsMatchIn(cls)) return "skip:not-home"
@@ -114,11 +136,15 @@ class HomeWatcher : AccessibilityService() {
         @Volatile private var homePressedAt = 0L
         @Volatile private var launchedAt = 0L
         @Volatile private var amazonUiOpen = false
+        /** The app we opened last has shown its window, so Amazon's home after that means someone pressed Home. */
+        @Volatile private var launchedAppSeen = false
+        private val AMAZON_HOME_SCREEN = Regex("\\.HomeActivity")
 
         /** Hearth just opened something: don't fight the launcher frames Fire OS shows while it starts. */
         fun noteLaunch(ctx: Context, pkg: String, amazonUi: Boolean) {
             launchedAt = System.currentTimeMillis()
             amazonUiOpen = amazonUi
+            launchedAppSeen = false
             dropChannel()
             if (pkg != HULU) huluReadyAt = 0L          // other apps push Hulu out of this TV's small memory
             HomeLink.foreground = pkg
