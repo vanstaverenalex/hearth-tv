@@ -215,13 +215,18 @@ class ScenePanel(context: Context) : FrameLayout(context), SurfaceHolder.Callbac
 
     /** Our own squiggle, with where the scene was filmed. */
     fun showMark(placeName: String?) {
-        if (logoShown != MARK) { logoShown = MARK; fade(squiggle, true); fade(logo, false); fade(show, false); dimTo(0f) }
+        if (logoShown != MARK) { logoShown = MARK; fade(squiggle, !lent); fade(logo, false); fade(show, false); dimTo(0f) }
         place.text = placeName ?: ""
-        fade(place, placeName != null)
+        fade(place, placeName != null && !lent)
     }
 
-    /** With the keyboard over the lower half, half a squiggle would stick out above it. */
-    fun keyboard(up: Boolean) { if (logoShown == MARK) { fade(squiggle, !up); if (up) fade(place, false) } }
+    /** While the voice line has the squiggle, the landscape doesn't show a second one. */
+    fun lendMark(on: Boolean) {
+        if (lent == on) return
+        lent = on
+        if (logoShown == MARK) { squiggle.animate().cancel(); squiggle.visibility = if (on) INVISIBLE else VISIBLE; squiggle.alpha = if (on) 0f else 1f; fade(place, !on && place.text.isNotEmpty()) }
+    }
+    private var lent = false
 
     /** An app's clean logo, straight on the landscape. */
     fun showLogo(b: Bitmap?) {

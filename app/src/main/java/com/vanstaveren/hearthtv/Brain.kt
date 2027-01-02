@@ -25,7 +25,7 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
     class Item(val title: String, val sub: String = "", val meta: String = "", val act: Act = Act.None)
 
     /** [auto] is done straight away, after the reply has been shown for a moment. */
-    class Answer(val say: String, val items: List<Item> = emptyList(), val hint: String = ASK, val auto: Act? = null)
+    class Answer(val say: String, val items: List<Item> = emptyList(), val hint: String = ASK, val auto: Act? = null, val knew: Boolean = true)
 
     class World(val apps: List<AppEntry>, val weather: WeatherNow?, val lineup: Guide.Lineup?, val favorites: Set<String> = emptySet())
 
@@ -103,7 +103,7 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         if (asksWhatsOn || has("bored", "something to watch", "watch something", "recommend", "suggest", "surprise")) return whatsOn(later, w)
 
         if (verb && rest.isNotEmpty()) return Answer("I couldn't find \u201c${rest.joinToString(" ")}\u201d in your apps or on live TV today.", hello(w).items)
-        return Answer("I'm not sure what you mean. Try one of these, or say it another way.", hello(w).items)
+        return Answer("I'm not sure what you mean. Try one of these, or say it another way.", hello(w).items, knew = false)
     }
 
     private fun follow(it: Item, w: World): Answer = when (val a = it.act) {

@@ -62,6 +62,7 @@ shot phone-control 6
 key BACK; key DPAD_DOWN DPAD_DOWN DPAD_CENTER
 shot this-tv 3
 go --es hearth_open vale --es hearth_shot dark
+shot vale-growing 0
 shot vale 2
 i=0
 for q in "whats the weather" "what is on right now" "is there a game on" "what is on espn" "will it snow tomorrow" "sing me a song"; do
@@ -69,11 +70,12 @@ for q in "whats the weather" "what is on right now" "is there a game on" "what i
   if [ $i = 1 ]; then shot vale-thinking 0; fi
   shot "vale-$i" 3
 done
-key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN
-shot vale-askbox 1
-key DPAD_CENTER
-shot vale-keyboard 3
-key BACK
+go --es hearth_open vale --es hearth_shot dark --es vale_talk listening --es vale_text 'What'
+shot voice-listening 2
+go --es hearth_open vale --es hearth_shot dark --es vale_talk speaking --es vale_text 'Done.'
+shot voice-speaking 2
+go --es hearth_open home --es hearth_shot dark
+shot voice-closed 2
 for m in "" guide apps settings vale; do
   go --es hearth_open "${m:-home}" --es hearth_shot light; [ "$m" = "" ] && key DPAD_DOWN
   shot "light-${m:-home}" 3

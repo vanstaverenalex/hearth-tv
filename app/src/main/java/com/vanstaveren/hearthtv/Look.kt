@@ -196,8 +196,8 @@ class SquiggleView(context: Context, private val stroke: Float, private val shad
         if (motion != Motion.STILL || size > 0f) postInvalidateOnAnimation() else last = 0L
     }
 
-    private companion object {
-        const val TURN = 9.424778f      // one and a half waves along the line
+    internal companion object {
+        private const val TURN = 9.424778f      // one and a half waves along the line
         /** The pen stroke, as 73 evenly spaced points. */
         val PTS: FloatArray = Path().apply {
             moveTo(4f, 17f)

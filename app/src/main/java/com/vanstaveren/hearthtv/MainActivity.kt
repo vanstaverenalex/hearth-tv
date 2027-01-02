@@ -12,15 +12,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -86,9 +82,8 @@ class MainActivity : Activity() {
     private lateinit var replyMark: SquiggleView
     private lateinit var replyText: TextView
     private lateinit var valeRows: Rows
-    private lateinit var askBox: FrameLayout
-    private lateinit var askField: EditText
-    private lateinit var askHint: TextView
+    private lateinit var wave: VoiceWave
+    private lateinit var voiceNote: TextView
     private val pages = HashMap<Page, View>()
 
     private var skin = Skins.house(true)
@@ -109,6 +104,8 @@ class MainActivity : Activity() {
         paint(skin)
         setNav(Page.HOME)
         refreshScene()
+        HomeLink.onTalk = { state, text, levels -> heard(state, text, levels) }
+        HomeLink.onAsk = { answerFor(it) }
         intent?.let { i -> root.post { handle(i, first = true) } }
     }
 
@@ -131,7 +128,11 @@ class MainActivity : Activity() {
             "guide" -> openGuide()
             "apps" -> openApps()
             "settings" -> openSettings()
-            "vale" -> { openVale(); i.getStringExtra("vale_say")?.let { ask(it) } }
+            "vale" -> {
+                openVale()
+                i.getStringExtra("vale_say")?.let { ask(it) }
+                i.getStringExtra("vale_talk")?.let { st -> root.postDelayed({ heard(st, i.getStringExtra("vale_text").orEmpty(), List(20) { n -> 35 + (n * 37) % 60 }) }, 900) }
+            }
             else -> if (!first) goHome()
         }
     }
@@ -147,6 +148,7 @@ class MainActivity : Activity() {
         panel.start()
         if (page == Page.LIST && listTitle.tag == LINK) phoneControl()      // the code page stops checking while away
         fetchScenes()
+        if (page == Page.VALE) startListening()
         // Have the listings ready before anyone asks.
         ui.postDelayed({ if (stale()) loadGuide() }, 2500L)
     }
@@ -155,6 +157,7 @@ class MainActivity : Activity() {
         super.onPause()
         resumed = false
         HomeWatcher.hearthInFront = false
+        if (page == Page.VALE) stopListening()
         ui.removeCallbacksAndMessages(null)
         panel.stop()         // never hold the video decoder while another app is on screen
         setThinking(false)
@@ -272,37 +275,15 @@ class MainActivity : Activity() {
         talk.addView(reply, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui(24f) })
         valeRows = Rows(this).apply {
             onUp = { focusMenu() }
-            onDown = { askField.requestFocus() }
+            tall = 73f
         }
         talk.addView(valeRows, LinearLayout.LayoutParams(-1, 0, 1f))
-        valePage.addView(talk, FrameLayout.LayoutParams(-1, -1).apply { bottomMargin = ui(84f) })
-        askBox = FrameLayout(this)
-        askField = EditText(this).apply {
-            look(20f, 500); background = null; setSingleLine(); setPadding(ui(22f), 0, ui(22f), 0); gravity = Gravity.CENTER_VERTICAL
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
-            showSoftInputOnFocus = false        // the keyboard opens when you press OK, not just by passing over
-            setOnEditorActionListener { _, _, _ -> submit(); true }
-            setOnClickListener { openKeyboard() }
-            setOnFocusChangeListener { _, _ -> paintAsk() }
-            setOnKeyListener { _, code, e ->
-                if (e.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_DPAD_CENTER
-                when (code) {
-                    KeyEvent.KEYCODE_DPAD_UP -> { closeKeyboard(); if (valeRows.count > 0) valeRows.focusRow(valeRows.count - 1) else focusMenu(); true }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> true
-                    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (text.isNullOrBlank()) openKeyboard() else submit(); true }
-                    KeyEvent.KEYCODE_DPAD_CENTER -> { openKeyboard(); true }
-                    else -> false
-                }
-            }
-        }
-        askBox.addView(askField, FrameLayout.LayoutParams(-1, -1))
-        askHint = TextView(this).apply { look(18f, 500); text = "Press OK to type" }
-        askBox.addView(askHint, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = ui(22f) })
-        valePage.addView(askBox, FrameLayout.LayoutParams(-1, ui(60f), Gravity.BOTTOM))
+        valePage.addView(talk, FrameLayout.LayoutParams(-1, -1).apply { bottomMargin = ui(112f) })
+        voiceNote = TextView(this).apply { look(20f, 500); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        valePage.addView(voiceNote, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = ui(74f) })
         left.addView(valePage, area(124f, 48f)); pages[Page.VALE] = valePage
-        // While the keyboard is up there's only room for Vale's last words and the box you're typing in.
-        root.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) root.post { roomForKeyboard(b - t) } }
+        wave = VoiceWave(this).apply { visibility = View.INVISIBLE }
+        root.addView(wave, FrameLayout.LayoutParams(-1, -1))
 
         for ((p, v) in pages) if (p != Page.HOME) { v.visibility = View.INVISIBLE; v.alpha = 0f }
 
@@ -324,19 +305,7 @@ class MainActivity : Activity() {
         saidText.background = GradientDrawable().apply {
             setColor(s.bubble); val r = u(24f); val t = u(6f); cornerRadii = floatArrayOf(r, r, r, r, t, t, r, r)
         }
-        paintAsk()
-    }
-
-    private fun paintAsk() {
-        val s = skin; val on = askField.isFocused
-        askBox.background = GradientDrawable().apply {
-            cornerRadius = u(30f)
-            if (on) setColor(s.focus) else { setColor(Color.TRANSPARENT); setStroke(ui(2f), s.edge) }
-        }
-        askField.setTextColor(if (on) s.focusInk else s.ink)
-        askField.setHintTextColor(if (on) s.focusSoft else s.soft)
-        askHint.setTextColor(if (on) s.focusSoft else s.soft)
-        askHint.visibility = if (askField.text.isNullOrEmpty() && !typing) View.VISIBLE else View.GONE
+        voiceNote.setTextColor(s.soft); wave.color = s.accent; wave.onPicture = if (dark) s.accent else Color.WHITE
     }
 
     /** The colors and landscape that belong to where you are right now. */
@@ -417,7 +386,7 @@ class MainActivity : Activity() {
         to.visibility = View.VISIBLE; to.alpha = 0f; to.translationY = u(14f)
         to.animate().alpha(1f).translationY(0f).setDuration(300).setStartDelay(60).setInterpolator(Ease.out).withEndAction { to.animate().startDelay = 0 }.start()
         setNav(if (p == Page.LIST) listFrom else p)
-        if (p != Page.VALE) closeKeyboard()
+        if (p != Page.VALE) stopListening()
         recolor(); panelContent()
     }
 
@@ -428,7 +397,7 @@ class MainActivity : Activity() {
             Page.APPS -> names.requestFocus()
             Page.SETTINGS -> settingsRows.focusRow(0)
             Page.LIST -> listRows.focusRow(0)
-            Page.VALE -> if (valeRows.count > 0) valeRows.focusRow(0) else askField.requestFocus()
+            Page.VALE -> if (valeRows.count > 0) valeRows.focusRow(0) else navVale.requestFocus()
         }
     }
 
@@ -927,6 +896,7 @@ class MainActivity : Activity() {
         setNav(Page.VALE)
         valeRows.focusRow(0)
         if (lineup == null) loadGuide()
+        startListening()
     }
 
     private fun setThinking(on: Boolean) {
@@ -936,11 +906,10 @@ class MainActivity : Activity() {
 
     private fun showAnswer(said: String, a: Brain.Answer) {
         saidText.text = said
-        saidText.visibility = if (said.isBlank() || typing) View.GONE else View.VISIBLE
+        saidText.visibility = if (said.isBlank()) View.GONE else View.VISIBLE
         replyMark.visibility = if (said.isBlank()) View.GONE else View.VISIBLE
         replyText.look(if (said.isBlank()) 52f else 36f, 600, -0.035f)
         replyText.text = a.say
-        askField.hint = a.hint
         val focused = valeRows.focusedRow >= 0
         valeRows.set(a.items.map { i -> Line(i.title, i.sub, i.meta) { pick(i) } })
         if (focused && valeRows.count > 0) valeRows.focusRow(0)
@@ -954,26 +923,18 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun submit() {
-        val q = askField.text?.toString()?.trim().orEmpty()
-        closeKeyboard()
-        if (q.isEmpty()) return
-        askField.setText("")
-        ask(q)
-    }
-
     private fun ask(q: String) {
         if (page != Page.VALE) openVale()
         val turn = ++thinking
         saidText.text = q; saidText.visibility = View.VISIBLE
         replyMark.visibility = View.VISIBLE
         replyText.look(36f, 600, -0.035f); replyText.text = "Let me look\u2026"
-        // Focus waits in the ask box while the old rows are gone.
-        askField.requestFocus(); valeRows.set(emptyList())
+        // Focus waits on Ask Vale while the old rows are gone.
+        navVale.requestFocus(); valeRows.set(emptyList())
         setThinking(true)
         val w = world(); val began = System.currentTimeMillis()
         artWorker.execute {
-            val a = try { brain.ask(q, w) } catch (e: Exception) { Diag.log(this, "vale: $e"); Brain.Answer("Something went wrong on my end. Try asking another way.") }
+            val a = try { synchronized(brain) { brain.ask(q, w) } } catch (e: Exception) { Diag.log(this, "vale: $e"); Brain.Answer("Something went wrong on my end. Try asking another way.") }
             Diag.log(this, "vale: \"$q\" -> ${a.say}")
             // Long enough to see it working, never long enough to wait for.
             ui.postDelayed({
@@ -999,23 +960,81 @@ class MainActivity : Activity() {
         }
     }
 
-    private var typing = false
-    private fun roomForKeyboard(h: Int) {
-        val on = h < resources.displayMetrics.heightPixels * 0.9f
-        if (on == typing) return
-        typing = on
-        saidText.visibility = if (on || saidText.text.isNullOrBlank()) View.GONE else View.VISIBLE
-        panel.keyboard(on)
-        valeRows.alpha = if (on) 0f else 1f       // not hidden: they still have to be able to take focus
-        paintAsk()
+    // ---- Talking: the phone is the microphone, the line along the bottom shows what it hears.
+
+    private var voiceTurn = 0
+    private val voiceWorker = Executors.newSingleThreadExecutor()
+
+    private fun startListening() {
+        voiceTurn++
+        panel.lendMark(true)
+        if (wave.state == VoiceWave.State.HIDDEN) wave.state = VoiceWave.State.READY
+        if (HomeLink.name(this) == null) { voiceNote.text = "To talk to Vale, connect your phone in Settings, Phone control"; return }
+        voiceNote.text = "Getting your phone\u2026"
+        keepListening(voiceTurn)
     }
 
-    private fun openKeyboard() {
-        askField.requestFocus()
-        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(askField, InputMethodManager.SHOW_FORCED)
+    /** Asks the phone for its microphone, and keeps asking while this page is open. */
+    private fun keepListening(turn: Int) {
+        if (turn != voiceTurn || page != Page.VALE || !resumed) return
+        voiceWorker.execute {
+            val phones = try { HomeLink.listen(this, true) } catch (e: Exception) { Diag.log(this, "voice: $e"); -1 }
+            ui.post {
+                if (turn != voiceTurn || page != Page.VALE) return@post
+                if (wave.state == VoiceWave.State.READY) voiceNote.text = when {
+                    phones < 0 -> "Can't reach your phone right now"
+                    phones == 0 -> "Open Vale on your phone to talk"
+                    else -> "Talk to Vale on your phone"
+                }
+                ui.postDelayed({ keepListening(turn) }, if (phones > 0) 20_000L else 4_000L)
+            }
+        }
     }
 
-    private fun closeKeyboard() { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(askField.windowToken, 0) }
+    private fun stopListening() {
+        if (wave.state == VoiceWave.State.HIDDEN) return
+        voiceTurn++
+        wave.state = VoiceWave.State.HIDDEN
+        root.postDelayed({ if (wave.state == VoiceWave.State.HIDDEN) panel.lendMark(false) }, 430)
+        if (HomeLink.name(this) != null) voiceWorker.execute { try { HomeLink.listen(this, false) } catch (_: Exception) {} }
+    }
+
+    /** What the phone hears or Vale says, as it happens. False if we're not on screen to show it. */
+    private fun heard(state: String, text: String, levels: List<Int>): Boolean {
+        if (!resumed) return false
+        if (page != Page.VALE) { if (state == "idle") return true; openVale() }
+        wave.hear(levels)
+        wave.state = when (state) { "listening" -> VoiceWave.State.LISTENING; "thinking" -> VoiceWave.State.THINKING; "speaking" -> VoiceWave.State.SPEAKING; else -> VoiceWave.State.READY }
+        when (state) {
+            "listening" -> voiceNote.text = text.ifBlank { "Listening" }
+            "thinking" -> {
+                thinking++; setThinking(true); voiceNote.text = "Thinking"
+                if (text.isNotBlank()) { saidText.text = text; saidText.visibility = View.VISIBLE; replyMark.visibility = View.VISIBLE; replyText.look(36f, 600, -0.035f); replyText.text = "Let me look\u2026"; navVale.requestFocus(); valeRows.set(emptyList()) }
+            }
+            "speaking" -> {
+                setThinking(false); voiceNote.text = ""
+                if (text.isNotBlank() && text != replyText.text.toString()) { thinking++; showAnswer(saidText.text.toString(), Brain.Answer(text)) }
+            }
+            else -> { setThinking(false); voiceNote.text = "Talk to Vale on your phone" }
+        }
+        return true
+    }
+
+    /** A question from the phone that this TV can answer itself. Null if it can't. Called off the main thread. */
+    private fun answerFor(q: String): String? {
+        val w = world()
+        val a = try { synchronized(brain) { brain.ask(q, w) } } catch (e: Exception) { Diag.log(this, "vale: $e"); return null }
+        if (!a.knew) return null
+        ui.post {
+            if (resumed) {
+                if (page != Page.VALE) openVale()
+                thinking++; setThinking(false); showAnswer(q, a)
+                if (valeRows.count > 0) valeRows.focusRow(0)
+            }
+            a.auto?.let { act -> root.postDelayed({ act(act) }, 900) }
+        }
+        return a.say
+    }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 

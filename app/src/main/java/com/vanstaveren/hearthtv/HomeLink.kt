@@ -115,6 +115,23 @@ object HomeLink {
 
     private val WITHOUT_PIN = listOf("back", "play", "rewind", "forward", "volume_up", "volume_down", "mute")
 
+    // ---- talking: the phone is the microphone
+
+    /** Shows what the phone hears or Vale says: state, text, loudness. Main thread. False if Vale isn't on screen. */
+    @Volatile var onTalk: ((String, String, List<Int>) -> Boolean)? = null
+    /** Answers from what this TV knows (guide, apps, games), or null. Off the main thread. */
+    @Volatile var onAsk: ((String) -> String?)? = null
+
+    /** Ask Vale is open (or closed) here. Returns how many phones have Vale open. Off the main thread. */
+    fun listen(ctx: Context, on: Boolean): Int = call(ctx, JSONObject().put("action", "listen").put("on", on), 10_000).optInt("phones")
+
+    private fun talk(c: JSONObject): String {
+        val l = c.optJSONArray("levels")
+        val levels = if (l == null) emptyList() else List(l.length()) { l.optInt(it) }
+        if (onTalk?.invoke(c.optString("state"), c.optString("text"), levels) != true) throw IllegalStateException("Vale isn't on the screen.")
+        return "OK"
+    }
+
     // ---- the open line ----
 
     @Synchronized fun start(s: AccessibilityService) {
@@ -148,7 +165,7 @@ object HomeLink {
                 r.optString("name").takeIf { it.isNotEmpty() && it != name(s) }?.let { prefs(s).edit().putString("link_name", it).apply() }
                 val c = r.optJSONObject("command") ?: continue
                 val id = c.getLong("id")
-                Diag.log(s, "link: ${c.optString("do")} ${c.optString("app")}")
+                if (c.optString("do") != "talk") Diag.log(s, "link: ${c.optString("do")} ${c.optString("app")}")
                 if (c.optString("do") == "off") {
                     // Answer first: the network can drop the moment the screen goes off.
                     val ok = Build.VERSION.SDK_INT >= 28
@@ -161,6 +178,8 @@ object HomeLink {
                 done = try { answer(id, true, when (c.optString("do")) {
                     "volume", "volume_step" -> volume(s, c)
                     "key" -> press(s, c.getString("key"))
+                    "talk" -> onMain { talk(c) }
+                    "ask" -> onAsk?.invoke(c.getString("text")) ?: throw IllegalStateException("This TV doesn't know that one.")
                     "on" -> { remote.wake(); onMain { act(s, c) } }
                     else -> onMain { act(s, c) }
                 }) } catch (e: Exception) { answer(id, false, e.message ?: "The TV couldn't do that.") }
