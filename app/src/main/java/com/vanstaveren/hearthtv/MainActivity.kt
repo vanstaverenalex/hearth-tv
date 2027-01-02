@@ -124,6 +124,7 @@ class MainActivity : Activity() {
             else -> { shotDark = null; applyMode(true) }
         }
         if (i.getBooleanExtra("hearth_demo", false) != demo) { demo = !demo; reloadApps() }
+        if (i.hasExtra("vale_dim")) HomeWatcher.running?.let { Dimmer.set(it, i.getIntExtra("vale_dim", 100)) }
         when (i.getStringExtra(EXTRA_OPEN)) {
             "guide" -> openGuide()
             "apps" -> openApps()
@@ -131,7 +132,6 @@ class MainActivity : Activity() {
             "vale" -> {
                 openVale()
                 i.getStringExtra("vale_say")?.let { ask(it) }
-                if (i.hasExtra("vale_dim")) HomeWatcher.running?.let { Dimmer.set(it, i.getIntExtra("vale_dim", 100)) }
                 i.getStringExtra("vale_talk")?.let { st -> root.postDelayed({ heard(st, i.getStringExtra("vale_text").orEmpty(), List(20) { n -> 35 + (n * 37) % 60 }) }, 900) }
             }
             else -> if (!first) goHome()
