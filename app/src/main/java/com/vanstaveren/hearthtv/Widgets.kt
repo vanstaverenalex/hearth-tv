@@ -324,6 +324,8 @@ class Rows(context: Context) : ScrollView(context) {
         set(v) { field = v; for (i in 0 until col.childCount) (col.getChildAt(i) as Row).invalidate() }
     var onUp: () -> Unit = {}
     var onDown: () -> Boolean = { true }
+    /** Height of a two-line row. Settings uses a slightly tighter one so all of its rows fit. */
+    var tall = 85f
     private val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     val count get() = col.childCount
     val focusedRow get() = (0 until col.childCount).firstOrNull { col.getChildAt(it).isFocused } ?: -1
@@ -347,7 +349,7 @@ class Rows(context: Context) : ScrollView(context) {
 
     private inner class Row(l: Line) : View(context) {
         var line = l
-            set(v) { val tall = (v.sub.isBlank() != field.sub.isBlank()); field = v; contentDescription = v.title; if (tall) requestLayout(); invalidate() }
+            set(v) { val resized = (v.sub.isBlank() != field.sub.isBlank()); field = v; contentDescription = v.title; if (resized) requestLayout(); invalidate() }
         private val t = textPaint(context, 26f, 600, -0.02f)
         private val d = textPaint(context, 18f, 500)
         private val m = textPaint(context, 20f, 600)
@@ -358,7 +360,7 @@ class Rows(context: Context) : ScrollView(context) {
 
         init { isFocusable = true; contentDescription = l.title; setOnClickListener { line.go() } }
 
-        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ui(if (line.sub.isBlank()) 58f else 85f))
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ui(if (line.sub.isBlank()) 58f else tall))
 
         override fun onFocusChanged(g: Boolean, dir: Int, prev: android.graphics.Rect?) {
             super.onFocusChanged(g, dir, prev)
@@ -392,8 +394,8 @@ class Rows(context: Context) : ScrollView(context) {
             if (line.sub.isBlank()) c.drawText(t.fit(line.title, room), x, t.mid(height / 2f), t)
             else {
                 d.color = Skin.lerp(s.soft, s.focusSoft, f)
-                c.drawText(t.fit(line.title, room), x, t.mid(u(29f)), t)
-                c.drawText(d.fit(line.sub, room), x, d.mid(u(58f)), d)
+                c.drawText(t.fit(line.title, room), x, t.mid(u(tall / 2f - 13.5f)), t)
+                c.drawText(d.fit(line.sub, room), x, d.mid(u(tall / 2f + 15.5f)), d)
             }
         }
     }

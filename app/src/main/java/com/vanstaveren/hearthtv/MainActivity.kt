@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private val guideWorker = Executors.newSingleThreadExecutor()
     private val sceneWorker = Executors.newSingleThreadExecutor()
     private val artWorker = Executors.newSingleThreadExecutor()
+    private val linkWorker = Executors.newSingleThreadExecutor()
 
     private lateinit var repo: AppRepository
     private lateinit var prefs: Prefs
@@ -145,6 +146,7 @@ class MainActivity : Activity() {
         if (System.currentTimeMillis() - lastWeatherAt > 20 * 60_000L) refreshWeather()
         applyMode(true)
         panel.start()
+        if (page == Page.LIST && listTitle.tag == LINK) phoneControl()      // the code page stops checking while away
         fetchScenes()
         ui.postDelayed(santaRun, 10_000L)
         // Have the listings ready before anyone asks.
@@ -255,7 +257,7 @@ class MainActivity : Activity() {
         left.addView(appsPage, area(108f, 36f)); pages[Page.APPS] = appsPage
 
         // ---- Settings, and the plain lists that open from it
-        settingsRows = Rows(this).apply { onUp = { focusMenu() } }
+        settingsRows = Rows(this).apply { tall = 73f; onUp = { focusMenu() } }
         left.addView(settingsRows, area(124f, 44f)); pages[Page.SETTINGS] = settingsRows
         listPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listTitle = TextView(this).apply { look(44f, 600, -0.035f); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
@@ -594,6 +596,7 @@ class MainActivity : Activity() {
             Line("Background", "Skip to the next scene", "Next") { nextScene() },
             Line("Home apps", "Pick what shows on Home and in what order", homeApps().size.let { if (it == 1) "1 app" else "$it apps" }) { homeAppsList() },
             Line("Hidden apps", "Bring back anything you hid from All apps", prefs.hidden.size.let { if (it == 0) "None" else "$it" }) { hiddenList() },
+            Line("Phone control", "Run this TV from Vale on your phone", if (HomeLink.name(this) != null) "On" else "Set up") { phoneControl() },
             Line("Fire TV settings", "Wi-Fi, sound, inputs and remotes", "Open") { open(AppEntry(Specials.SETTINGS, null, "Settings", false)) },
             Line("This TV", "Home button, brightness and app version", if (Display.homeTakeoverOn(this)) "All good" else "Check") { thisTv() },
         ))
@@ -608,7 +611,7 @@ class MainActivity : Activity() {
 
     private fun openList(title: String, lines: List<Line>, from: Page, focus: Int = 0, back: () -> Unit) {
         listFrom = from; listBack = back
-        listTitle.text = title
+        listTitle.look(44f, 600, -0.035f); listTitle.text = title; listTitle.tag = null
         listRows.set(lines)
         show(Page.LIST)
         setNav(from)
@@ -640,6 +643,53 @@ class MainActivity : Activity() {
         } }, Page.SETTINGS) { openSettings(); settingsRows.focusRow(3) }
     }
 
+    // ---- Phone control: a 6-digit code to type into Vale on a phone
+
+    private var linkTurn = 0          // whichever visit to this page is current; older ones stop on their own
+
+    private fun linking(turn: Int) = resumed && turn == linkTurn && page == Page.LIST && listTitle.tag == LINK
+
+    private fun linkPage(title: String, lines: List<Line>) {
+        openList(title, lines, Page.SETTINGS) { linkTurn++; openSettings(); settingsRows.focusRow(4) }
+        listTitle.tag = LINK
+    }
+
+    private fun phoneControl() {
+        val turn = ++linkTurn
+        val name = HomeLink.name(this)
+        if (name != null) {
+            linkPage("Phone control", listOf(Line("Connected", "On your phone, this TV is called $name", "On"),
+                Line("Remove it", "Open Vale on your phone and take this TV off there")))
+            return
+        }
+        linkPage("Phone control", listOf(Line("Getting a code\u2026")))
+        linkWorker.execute {
+            val code = try { Result.success(HomeLink.newCode(this)) } catch (e: Exception) { Diag.log(this, "link: no code: ${e.message}"); Result.failure(e) }
+            ui.post {
+                if (!linking(turn)) return@post
+                if (code.isFailure) { linkPage("Phone control", listOf(Line("Try again", "Couldn't get a code. Check this TV's internet connection") { phoneControl() })); return@post }
+                val digits = code.getOrNull()
+                if (digits == null) { phoneControl(); return@post }
+                linkPage(digits.chunked(3).joinToString(" "), listOf(Line("Type this code on your phone", "On your phone, open Vale and tap Add a TV"), Line("Get a new code", "This one works for 10 minutes") { phoneControl() }))
+                listTitle.look(104f, 600, 0f)      // readable from the couch
+                val until = System.currentTimeMillis() + 10 * 60_000L
+                ui.postDelayed({ waitForPhone(turn, until) }, 3000)
+            }
+        }
+    }
+
+    private fun waitForPhone(turn: Int, until: Long) {
+        if (!linking(turn)) return
+        if (System.currentTimeMillis() > until) { phoneControl(); return }
+        linkWorker.execute {
+            val done = try { HomeLink.checkPaired(this) } catch (_: Exception) { false }
+            ui.post {
+                if (!linking(turn)) return@post
+                if (done) { toast("Your phone can run this TV now"); phoneControl() } else ui.postDelayed({ waitForPhone(turn, until) }, 3000)
+            }
+        }
+    }
+
     private fun thisTv() {
         worker.execute {
             val found = Display.scan(this); val home = Display.homeTakeoverOn(this); val write = Display.canWriteSecure(this)
@@ -651,7 +701,7 @@ class MainActivity : Activity() {
                     Line("TV listings", lineup?.source ?: "Not loaded yet", ""),
                     key?.let { Line("Last special remote button", it) },
                     Line("Version", "Landscapes from Pexels. Listings from Gracenote, TVmaze and ESPN", packageManager.getPackageInfo(packageName, 0).versionName ?: ""),
-                ), Page.SETTINGS) { openSettings(); settingsRows.focusRow(5) }
+                ), Page.SETTINGS) { openSettings(); settingsRows.focusRow(6) }
             }
         }
     }
@@ -897,6 +947,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val MAX_HOME = 6
+        private const val LINK = "link"
         private val DEMO = listOf("com.hulu.plus" to "Hulu", "com.disney.disneyplus" to "Disney+", "com.amazon.firetv.youtube" to "YouTube",
             "com.tubitv" to "Tubi", "com.netflix.ninja" to "Netflix", "com.amazon.avod" to "Prime Video").map { AppEntry(it.first, null, it.second, true) }
         private val SHORT = SimpleDateFormat("h:mm", Locale.US)

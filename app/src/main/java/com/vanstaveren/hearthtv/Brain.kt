@@ -237,7 +237,7 @@ class Brain(private val now: () -> Long = { System.currentTimeMillis() }) {
         val league = leagues.keys.firstOrNull { k -> words.any { close(it, k) } }
         val want = league?.let { leagues[it] }
         val game = Regex("(?i)\\b(football|basketball|hockey|baseball|soccer|golf|nfl|nba|nhl|mlb|wnba|mls|bowl|racing|nascar|tennis|ufc|boxing|wrestling)\\b| at | vs\\.? ")
-        val talk = Regex("(?i)sportscenter|countdown|tonight|talk|show|classic|replay|huddle|gameday|insiders|live$|now$|today")
+        val talk = Regex("(?i)sportscenter|postgame|pregame|scoreboard|countdown|tonight|talk|show|classic|replay|huddle|gameday|insiders|live$|now$|today")
         // Old games shown again: "Games of the Year", "Greatest Races", or a detail that opens with a past year.
         val thisYear = java.util.Calendar.getInstance().apply { timeInMillis = now() }.get(java.util.Calendar.YEAR)
         fun rerun(p: Guide.Program) = !p.sport && !p.isLive && (Regex("(?i)of the year|greatest|best of|classics?\\b|flashback|encore|all.?time").containsMatchIn(p.title) ||

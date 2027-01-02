@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets "turn on the TV" from the phone light the screen. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Granted once from a computer during setup; lets dark/light mode set the backlight. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />

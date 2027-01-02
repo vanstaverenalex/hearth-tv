@@ -1,0 +1,217 @@
+package com.vanstaveren.hearthtv
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * This TV's line to Vale's home base in the cloud. The TV always calls out (nothing on the network can
+ * call in), keeps one request open, and carries out the command that comes back. It runs inside
+ * HomeWatcher's service because that is the part Fire OS keeps alive behind other apps.
+ * Nothing happens until someone in the family has typed this TV's code on the Vale page.
+ */
+object HomeLink {
+    private const val BASE = "https://wwsvjgwujfojgducuaaa.supabase.co/functions/v1/tv"
+
+    /** Name the family gave this TV, or null while it isn't connected. */
+    fun name(ctx: Context): String? = prefs(ctx).getString("link_name", null)
+
+    /** The app Vale opened last; "" while Vale itself is in front. Set from HomeWatcher.noteLaunch / noteHearthShown. */
+    @Volatile var foreground = ""
+
+    @Volatile private var service: AccessibilityService? = null
+    @Volatile private var thread: Thread? = null
+    @Volatile private var conn: HttpURLConnection? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("hearth", Context.MODE_PRIVATE)
+
+    // ---- pairing, used by the Settings page (call off the main thread) ----
+
+    /** Ask for a fresh 6-digit code (good for 10 minutes). Null means already connected. Throws if offline. */
+    fun newCode(ctx: Context): String? {
+        val r = call(ctx, JSONObject().put("action", "pair").put("info", info(ctx)), 15_000)
+        if (r.optBoolean("paired")) { connected(ctx, r.getString("name")); return null }
+        return r.getString("code")
+    }
+
+    /** True once the code has been typed in on the Vale page. Ask every 3 seconds while the code is showing. */
+    fun checkPaired(ctx: Context): Boolean {
+        val r = call(ctx, JSONObject().put("action", "poll").put("quick", true).put("state", state(ctx)), 15_000)
+        if (!r.optBoolean("paired")) return false
+        connected(ctx, r.getString("name"))
+        r.optJSONObject("command")?.let { /* dropped: too early to act */ }
+        return true
+    }
+
+    private fun connected(ctx: Context, name: String) {
+        prefs(ctx).edit().putString("link_name", name).apply()
+        service?.let { start(it) }
+    }
+
+    // ---- the open line ----
+
+    @Synchronized fun start(s: AccessibilityService) {
+        service = s
+        if (name(s) == null || thread?.isAlive == true) return
+        thread = Thread({ loop(s) }, "vale-link").apply { isDaemon = true; start() }
+    }
+
+    @Synchronized fun stop() {
+        service = null
+        thread?.interrupt(); thread = null
+        conn?.let { c -> Thread { try { c.disconnect() } catch (_: Exception) {} }.start() }
+    }
+
+    private fun loop(s: AccessibilityService) {
+        var done: JSONObject? = null
+        var infoAt = 0L
+        var pause = 2_000L
+        while (service === s && !Thread.currentThread().isInterrupted) {
+            try {
+                val body = JSONObject().put("action", "poll").put("state", state(s))
+                done?.let { body.put("done", it) }
+                val sendInfo = System.currentTimeMillis() - infoAt > 3_600_000L
+                if (sendInfo) body.put("info", info(s))
+                val r = call(s, body, 75_000)
+                done = null; pause = 2_000L
+                if (sendInfo) infoAt = System.currentTimeMillis()
+                if (!r.optBoolean("paired")) {                 // removed on the Vale page
+                    prefs(s).edit().remove("link_name").apply()
+                    Diag.log(s, "link: no longer connected"); return
+                }
+                r.optString("name").takeIf { it.isNotEmpty() && it != name(s) }?.let { prefs(s).edit().putString("link_name", it).apply() }
+                val c = r.optJSONObject("command") ?: continue
+                val id = c.getLong("id")
+                Diag.log(s, "link: ${c.optString("do")} ${c.optString("app")}")
+                if (c.optString("do") == "off") {
+                    // Answer first: the network can drop the moment the screen goes off.
+                    val ok = Build.VERSION.SDK_INT >= 28
+                    val note = if (ok) "Turning off" else "This TV is too old to be turned off by an app."
+                    call(s, JSONObject().put("action", "poll").put("quick", true).put("state", state(s).put("screen", !ok)).put("done", answer(id, ok, note)), 15_000)
+                    if (ok) onMain { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN); "" }
+                    Thread.sleep(1500)
+                    continue
+                }
+                done = try { answer(id, true, onMain { act(s, c) }) } catch (e: Exception) { answer(id, false, e.message ?: "The TV couldn't do that.") }
+            } catch (_: InterruptedException) { return
+            } catch (e: Exception) {
+                try { Thread.sleep(pause) } catch (_: InterruptedException) { return }
+                pause = (pause * 2).coerceAtMost(60_000L)
+            }
+        }
+    }
+
+    private fun answer(id: Long, ok: Boolean, message: String) = JSONObject().put("id", id).put("ok", ok).put("message", message)
+
+    /** Runs on the main thread. Returns what happened, or throws with a sentence for the family. */
+    private fun act(s: AccessibilityService, c: JSONObject): String {
+        val audio = s.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        fun set(percent: Int): String {
+            if (audio.isVolumeFixed) throw IllegalStateException("This TV doesn't let apps change the volume.")
+            val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            var to = Math.round(percent.coerceIn(0, 100) * max / 100f)
+            if (c.has("by") && to == before) to += Integer.signum(c.getInt("by"))   // small steps always move it
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, to.coerceIn(0, max), AudioManager.FLAG_SHOW_UI)
+            return "Volume ${Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max)}"
+        }
+        return when (c.getString("do")) {
+            "open" -> {
+                val pkg = c.getString("app")
+                val pm = s.packageManager
+                val i = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg)
+                    ?: throw IllegalStateException("That app isn't on this TV.")
+                wake(s)
+                HomeWatcher.noteLaunch(s, pkg, false)
+                s.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Opened"
+            }
+            "home" -> {
+                wake(s)
+                s.startActivity(Intent(s, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(MainActivity.EXTRA_OPEN, "home"))
+                "Vale is open"
+            }
+            "on" -> { wake(s); "On" }
+            "volume" -> set(c.getInt("level"))
+            "volume_step" -> set(Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max) + c.getInt("by"))
+            "mute" -> {
+                if (audio.isVolumeFixed) throw IllegalStateException("This TV doesn't let apps change the volume.")
+                val on = c.optBoolean("on")
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (on) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                if (on) "Muted" else "Sound on"
+            }
+            else -> throw IllegalStateException("This TV needs a newer Vale for that.")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wake(ctx: Context) {
+        val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (power.isInteractive) return
+        power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "vale:wake").acquire(3_000L)
+    }
+
+    private fun onMain(work: () -> String): String {
+        val out = AtomicReference<Result<String>>()
+        val latch = CountDownLatch(1)
+        main.post { out.set(runCatching(work)); latch.countDown() }
+        if (!latch.await(5, TimeUnit.SECONDS)) throw IllegalStateException("The TV was too busy.")
+        return out.get().getOrThrow()
+    }
+
+    private fun state(ctx: Context): JSONObject {
+        val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return JSONObject()
+            .put("screen", (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive)
+            .put("app", foreground)
+            .put("muted", audio.isStreamMute(AudioManager.STREAM_MUSIC))
+            .apply { if (!audio.isVolumeFixed) put("volume", Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max)) }
+    }
+
+    /** The TV's model and its apps, the family's favorites first, without the ones they hid. */
+    private fun info(ctx: Context): JSONObject {
+        val p = Prefs(ctx)
+        val favorites = p.favorites; val hidden = p.hidden
+        val apps = AppRepository(ctx).load().filter { it.isTvApp && !it.isSpecial && it.pkg !in hidden }
+            .sortedBy { a -> favorites.indexOf(a.pkg).let { if (it < 0) Int.MAX_VALUE else it } }.take(40)
+        val list = JSONArray()
+        for (a in apps) list.put(JSONObject().put("id", a.pkg).put("name", a.label))
+        return JSONObject().put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT).put("apps", list)
+    }
+
+    private fun token(ctx: Context): String = synchronized(this) {
+        prefs(ctx).getString("link_token", null) ?: ByteArray(32).also { SecureRandom().nextBytes(it) }
+            .joinToString("") { "%02x".format(it) }.also { prefs(ctx).edit().putString("link_token", it).commit() }
+    }
+
+    private fun call(ctx: Context, body: JSONObject, readMs: Int): JSONObject {
+        val c = URL(BASE).openConnection() as HttpURLConnection
+        val line = Thread.currentThread() === thread
+        if (line) conn = c
+        try {
+            c.requestMethod = "POST"; c.connectTimeout = 10_000; c.readTimeout = readMs; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("x-vale-tv", token(ctx))
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (c.responseCode != 200) throw java.io.IOException("home base answered ${c.responseCode}")
+            return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+        } finally { c.disconnect(); if (line) conn = null }
+    }
+}

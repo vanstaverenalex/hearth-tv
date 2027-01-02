@@ -81,6 +81,10 @@ class HomeWatcher : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    /** The phone's line to this TV lives here: Fire OS keeps this service running behind other apps. */
+    override fun onServiceConnected() { super.onServiceConnected(); HomeLink.start(this) }
+    override fun onDestroy() { HomeLink.stop(); super.onDestroy() }
+
     companion object {
         val AMAZON_HOMES = setOf("com.amazon.tv.launcher", "com.amazon.firebat")
 
@@ -99,11 +103,12 @@ class HomeWatcher : AccessibilityService() {
         fun noteLaunch(ctx: Context, pkg: String, amazonUi: Boolean) {
             launchedAt = System.currentTimeMillis()
             amazonUiOpen = amazonUi
+            HomeLink.foreground = pkg
             Diag.log(ctx, "launch $pkg${if (amazonUi) " (Amazon screen)" else ""}")
         }
 
         /** Hearth is in front again. */
-        fun noteHearthShown() { amazonUiOpen = false; launchedAt = 0L }
+        fun noteHearthShown() { HomeLink.foreground = ""; amazonUiOpen = false; launchedAt = 0L }
 
         /** Live / Guide / TV buttons found on Fire TV and smart-TV remotes. */
         val GUIDE_KEYS = setOf(KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV, KeyEvent.KEYCODE_DVR, KeyEvent.KEYCODE_LAST_CHANNEL)

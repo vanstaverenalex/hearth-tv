@@ -57,7 +57,9 @@ go --es hearth_open settings --es hearth_shot dark
 shot settings 2
 key DPAD_DOWN DPAD_DOWN DPAD_CENTER
 shot home-apps-list 2
-key BACK; key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_CENTER
+key BACK; key DPAD_DOWN DPAD_DOWN DPAD_CENTER
+shot phone-control 6
+key BACK; key DPAD_DOWN DPAD_DOWN DPAD_CENTER
 shot this-tv 3
 go --es hearth_open vale --es hearth_shot dark
 shot vale 2

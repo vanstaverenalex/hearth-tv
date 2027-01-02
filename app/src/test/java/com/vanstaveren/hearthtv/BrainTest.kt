@@ -21,7 +21,7 @@ class BrainTest {
         lineup = Guide.Lineup(
             listOf(ch("abc", "ABC", "local"), ch("espn", "ESPN", "sports"), ch("golf", "Golf", "sports"), ch("nfl", "NFL Network", "sports"), ch("disney", "Disney Channel", "kids"), ch("cnn", "CNN", "news"), ch("tcm", "TCM", "movies"), ch("weather", "The Weather Channel", "news"), ch("foxnews", "Fox News", "news")),
             mapOf(
-                "abc" to listOf(pr(at(19, 30), at(20, 0), "Jeopardy!"), pr(at(20, 0), at(22, 0), "Shark Tank")),
+                "abc" to listOf(pr(at(19, 30), at(20, 0), "Jeopardy!"), pr(at(22, 0), at(22, 30), "College Football Playoff Postgame"), pr(at(20, 0), at(22, 0), "Shark Tank")),
                 "espn" to listOf(pr(at(19, 0), at(22, 30), "College Football", "Michigan at Ohio State", true), pr(at(22, 30), at(23, 30), "SportsCenter")),
                 "golf" to listOf(pr(at(19, 0), at(21, 0), "PGA Tour Golf", "2026: Charles Schwab Challenge, Final Round")),
                 "nfl" to listOf(pr(at(19, 0), at(21, 0), "NFL Games of the Year", "Bears vs. Lions")),
