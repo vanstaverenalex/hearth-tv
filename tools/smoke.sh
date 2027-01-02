@@ -82,6 +82,15 @@ for m in "" guide apps settings vale; do
 done
 go --es hearth_open home --es hearth_shot clear
 shot home-end 3
+adb shell settings put secure enabled_accessibility_services $PKG/$PKG.HomeWatcher     # the phone's brightness slider
+adb shell settings put secure accessibility_enabled 1; sleep 3
+go --es hearth_open home --es hearth_shot light --ei vale_dim 30
+shot dim-30 3
+adb shell am start -a android.settings.SETTINGS >/dev/null
+shot dim-other-app 3
+adb shell dumpsys window windows | grep -i "Vale brightness" > "$OUT/dim.txt" || true
+go --es hearth_open home --es hearth_shot light --ei vale_dim 100
+shot dim-100 3
 
 adb shell dumpsys gfxinfo $PKG | sed -n 1,40p > "$OUT/gfx.txt" || true
 adb shell cat /sdcard/Android/data/$PKG/files/hearth-log.txt > "$OUT/hearth-log.txt" 2>/dev/null || true

@@ -120,8 +120,8 @@ class HomeWatcher : AccessibilityService() {
     override fun onInterrupt() {}
 
     /** The phone's line to this TV lives here: Fire OS keeps this service running behind other apps. */
-    override fun onServiceConnected() { super.onServiceConnected(); HomeLink.start(this) }
-    override fun onDestroy() { HomeLink.stop(); super.onDestroy() }
+    override fun onServiceConnected() { super.onServiceConnected(); running = this; HomeLink.start(this); Dimmer.show(this) }
+    override fun onDestroy() { running = null; Dimmer.gone(this); HomeLink.stop(); super.onDestroy() }
 
     companion object {
         val AMAZON_HOMES = setOf("com.amazon.tv.launcher", "com.amazon.firebat")
@@ -135,6 +135,10 @@ class HomeWatcher : AccessibilityService() {
 
         /** Fire TV's side panel: its own app, or on older versions a screen of the Settings app. */
         private val QUICK_SETTINGS = Regex("(?i)quicksettings|settings.*hud")
+        /** The service itself, while Fire OS keeps it running. */
+        @Volatile var running: HomeWatcher? = null
+            private set
+
         @Volatile var quickSettingsAt = 0L
             private set
         @Volatile var amazonHomeAt = 0L

@@ -95,29 +95,11 @@ object Display {
         return if (wrote > 0) "Backlight set to ${if (dark) "0" else "100"}" else "Couldn't change backlight"
     }
 
-    private fun saved(ctx: Context) = ctx.getSharedPreferences("hearth", Context.MODE_PRIVATE)
-
-    /** How bright the family wants this mode, 0 to 100. Until they choose: dark is dim, light is bright. */
-    private fun level(ctx: Context, dark: Boolean) = saved(ctx).getInt(if (dark) "bright_dark" else "bright_light", if (dark) 0 else 100)
-
-    /** The screen's brightness now, 0 to 100, or null if this TV won't say or won't let us change it. */
-    fun brightness(ctx: Context): Int? = try {
-        if (!canWriteSecure(ctx) && !Settings.System.canWrite(ctx)) null
-        else Math.round(Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 2.55f).coerceIn(0, 100)
-    } catch (_: Exception) { null }
-
-    /** Sets the brightness and keeps it for this mode (light or dark). Returns what the TV says it is afterwards. */
-    fun setBrightness(ctx: Context, dark: Boolean, level: Int): Int? {
-        saved(ctx).edit().putInt(if (dark) "bright_dark" else "bright_light", level.coerceIn(0, 100)).apply()
-        applyScreenBrightness(ctx, dark)
-        return brightness(ctx)
-    }
-
     private fun applyScreenBrightness(ctx: Context, dark: Boolean): String? {
         val cr = ctx.contentResolver
         val current = try { Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Exception) { return null }
         if (!canWriteSecure(ctx) && !Settings.System.canWrite(ctx)) return "Screen brightness found ($current); needs setup permission"
-        val target = Math.round(level(ctx, dark) * 2.55f)
+        val target = if (dark) 0 else 255
         return try {
             Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
             Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, target)

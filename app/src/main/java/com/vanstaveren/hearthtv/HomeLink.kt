@@ -157,13 +157,12 @@ object HomeLink {
         }
     }
 
-    /** Level 0 to 100, or a step. Stays that way for the mode (light or dark) Vale is in. */
-    private fun brightness(s: AccessibilityService, c: JSONObject): String {
-        val now = Display.brightness(s) ?: throw IllegalStateException("This TV doesn't let apps change the brightness.")
-        val to = if (c.has("by")) now + c.getInt("by") else c.getInt("level")
-        val after = Display.setBrightness(s, Display.isDark(Prefs(s), null), to.coerceIn(0, 100))
-        Diag.log(s, "link: brightness $now -> $to, now $after")
-        return "Brightness $after"
+    /** Level 0 to 100, or a step. */
+    private fun brightness(s: AccessibilityService, c: JSONObject): String = onMain {
+        val now = Dimmer.level(s)
+        Dimmer.set(s, if (c.has("by")) now + c.getInt("by") else c.getInt("level"))
+        Diag.log(s, "link: brightness $now -> ${Dimmer.level(s)}")
+        "Brightness ${Dimmer.level(s)}"
     }
 
     private val WITHOUT_PIN = listOf("back", "play", "rewind", "forward", "volume_up", "volume_down", "mute")
@@ -335,7 +334,7 @@ object HomeLink {
             .put("screen", (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive)
             .put("app", foreground)
             .put("muted", audio.isStreamMute(AudioManager.STREAM_MUSIC))
-            .apply { Display.brightness(ctx)?.let { put("brightness", it) } }
+            .put("brightness", Dimmer.level(ctx))
             .apply { if (!audio.isVolumeFixed) put("volume", Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max)) }
     }
 
@@ -349,7 +348,7 @@ object HomeLink {
         for (a in apps) list.put(JSONObject().put("id", a.pkg).put("name", a.label))
         return JSONObject().put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT).put("apps", list)
             .put("keys", JSONArray((if (fullRemote(ctx)) TvRemote.KEYS else WITHOUT_PIN) + listOf("home", "quick_settings")))
-            .put("can", JSONArray(listOfNotNull("ask", "talk", "brightness".takeIf { Display.brightness(ctx) != null })))
+            .put("can", JSONArray(listOf("ask", "talk", "brightness")))
     }
 
     private fun token(ctx: Context): String = synchronized(this) {
