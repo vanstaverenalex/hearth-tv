@@ -305,7 +305,7 @@ class MainActivity : Activity() {
         saidText.background = GradientDrawable().apply {
             setColor(s.bubble); val r = u(24f); val t = u(6f); cornerRadii = floatArrayOf(r, r, r, r, t, t, r, r)
         }
-        voiceNote.setTextColor(s.soft); wave.color = s.accent; wave.onPicture = if (dark) s.accent else Color.WHITE
+        voiceNote.setTextColor(s.soft); wave.color = s.accent
     }
 
     /** The colors and landscape that belong to where you are right now. */

@@ -3,17 +3,15 @@ package com.vanstaveren.hearthtv
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Shader
 import android.view.View
 import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * Our squiggle, pulled out into one long line across the bottom of the screen while Vale listens and talks.
- * It starts exactly where the squiggle on the landscape sits, and rises and falls with the sound it's given
+ * Our squiggle, pulled out into one long line across the bottom of the card while Vale listens and talks.
+ * It starts exactly where the squiggle on the landscape sits, slides over and leaves the landscape clear. It rises and falls with the sound it's given
  * (the phone's microphone, or Vale's own voice).
  */
 class VoiceWave(context: Context) : View(context) {
@@ -28,10 +26,6 @@ class VoiceWave(context: Context) : View(context) {
     var color = Color.WHITE
         set(v) { field = v; invalidate() }
 
-    /** Its color where it crosses the landscape. */
-    var onPicture = Color.WHITE
-        set(v) { field = v; invalidate() }
-
     private val sound = ArrayDeque<Float>()
     private var nextAt = 0L
     private var heard = 0f
@@ -44,15 +38,10 @@ class VoiceWave(context: Context) : View(context) {
 
     private val path = Path()
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-    private val shade = Paint()
     private var out = 0f            // 0: the squiggle on the landscape, 1: the line along the bottom
     private var level = 0f
     private var phase = 0f
     private var last = 0L
-
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        shade.shader = LinearGradient(0f, h - u(230f), 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(150, 0, 0, 0), Shader.TileMode.CLAMP)
-    }
 
     /** How high the line should stand right now, 0 to 1. */
     private fun aim(now: Long): Float {
@@ -83,8 +72,7 @@ class VoiceWave(context: Context) : View(context) {
         if (!open && out == 0f) { visibility = INVISIBLE; last = 0L; return }
 
         val m = Ease.inOut.getInterpolation(out)
-        shade.alpha = (255 * m).toInt()
-        c.drawRect(u(820f), height - u(230f), width.toFloat(), height.toFloat(), shade)
+        val card = u(820f)
 
         // The landscape's squiggle: 300 x 170, 66 below center (so its middle is 33 below).
         val s = u(300f) / 64f
@@ -92,11 +80,11 @@ class VoiceWave(context: Context) : View(context) {
         val base = height - u(76f)
         val pts = SquiggleView.PTS
         val n = pts.size / 2 - 1
-        fun x(i: Int): Float { val from = cx + (pts[i * 2] - 32f) * s; val to = -u(24f) + (width + u(48f)) * i / n; return from + (to - from) * m }
+        fun x(i: Int): Float { val from = cx + (pts[i * 2] - 32f) * s; val to = -u(24f) + (card + u(48f)) * i / n; return from + (to - from) * m }
         fun y(i: Int): Float {
             val f = i.toFloat() / n
             val middle = sin(Math.PI.toFloat() * f).coerceAtLeast(0f)
-            val wave = (sin(f * 15f - phase) * 0.62f + sin(f * 27f + phase * 0.7f) * 0.28f + sin(f * 41f - phase * 1.6f) * 0.10f) * (0.25f + 0.75f * middle)
+            val wave = (sin(f * 10f - phase) * 0.62f + sin(f * 18f + phase * 0.7f) * 0.28f + sin(f * 27f - phase * 1.6f) * 0.10f) * (0.25f + 0.75f * middle)
             val from = cy + (pts[i * 2 + 1] - 16f) * s; val to = base + wave * level * u(58f)
             return from + (to - from) * m
         }
@@ -110,12 +98,13 @@ class VoiceWave(context: Context) : View(context) {
         }
         path.lineTo(px, py)
         p.strokeWidth = 4f * s + (u(9f) - 4f * s) * m
-        for (side in 0..1) {
-            c.save()
-            if (side == 0) c.clipRect(0f, 0f, u(820f), height.toFloat()) else c.clipRect(u(820f), 0f, width.toFloat(), height.toFloat())
-            p.color = Skin.lerp(Color.WHITE, if (side == 0) color else onPicture, m)
-            c.drawPath(path, p)
-            c.restore()
+        c.save(); c.clipRect(0f, 0f, card, height.toFloat())
+        p.color = Skin.lerp(Color.WHITE, color, m)
+        c.drawPath(path, p); c.restore()
+        if (m < 1f) {               // on its way from the landscape (or back)
+            c.save(); c.clipRect(card, 0f, width.toFloat(), height.toFloat())
+            p.color = Color.WHITE; p.alpha = (255 * (1f - m * m)).toInt()
+            c.drawPath(path, p); c.restore()
         }
         postInvalidateOnAnimation()
     }
