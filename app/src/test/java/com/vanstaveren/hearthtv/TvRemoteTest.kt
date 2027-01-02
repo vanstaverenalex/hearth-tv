@@ -1,7 +1,8 @@
 package com.vanstaveren.hearthtv
 
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -12,26 +13,35 @@ import org.junit.Test
 class TvRemoteTest {
     private val asked = java.util.Collections.synchronizedList(ArrayList<String>())
     private var verify = ArrayDeque(listOf("OK", "aToken"))
-    private val tv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        createContext("/") { x ->
-            val body = x.requestBody.bufferedReader().readText()
-            asked += "${x.requestURI} $body ${x.requestHeaders.getFirst("X-Client-Token") ?: "-"}"
-            val token = x.requestHeaders.getFirst("X-Client-Token")
-            val (code, say) = when {
-                x.requestHeaders.getFirst("X-Api-Key") != "0987654321" -> 403 to "missing api key"
-                x.requestURI.path.endsWith("pin/verify") -> if ("1234" in body) 200 to verify.removeFirst() else 403 to "invalid"
-                x.requestURI.path.endsWith("pin/display") -> 200 to "OK"
-                token != "aToken" -> 403 to "missing client token"
-                else -> 200 to "OK"
-            }
-            val out = """{"description":"$say"}""".toByteArray()
-            x.sendResponseHeaders(code, out.size.toLong()); x.responseBody.use { it.write(out) }
-        }
-        start()
+    private val tv = ServerSocket(0, 20, java.net.InetAddress.getByName("127.0.0.1"))
+    private val server = thread(isDaemon = true) {
+        while (!tv.isClosed) try { tv.accept().use(::answer) } catch (_: java.io.IOException) {}
     }
-    private val remote = TvRemote("127.0.0.1", secure = false, port = tv.address.port, wakePort = 1)
 
-    @After fun stop() = tv.stop(0)
+    private fun answer(s: Socket) {
+        val input = s.getInputStream()
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n")) { val b = input.read(); if (b < 0) return; head.append(b.toChar()) }
+        val lines = head.lines()
+        fun header(n: String) = lines.firstOrNull { it.startsWith("$n:", ignoreCase = true) }?.substringAfter(":")?.trim()
+        val body = ByteArray(header("Content-Length")?.toInt() ?: 0).also { var n = 0; while (n < it.size) n += input.read(it, n, it.size - n) }.decodeToString()
+        val path = lines[0].split(" ")[1]
+        val token = header("X-Client-Token")
+        asked += "$path $body ${token ?: "-"}"
+        val (code, say) = when {
+            header("X-Api-Key") != "0987654321" -> 403 to "missing api key"
+            path.endsWith("pin/verify") -> if ("1234" in body) 200 to verify.removeFirst() else 403 to "invalid"
+            path.endsWith("pin/display") -> 200 to "OK"
+            token != "aToken" -> 403 to "missing client token"
+            else -> 200 to "OK"
+        }
+        val out = """{"description":"$say"}"""
+        s.getOutputStream().write("HTTP/1.1 $code X\r\nContent-Length: ${out.length}\r\nConnection: close\r\n\r\n$out".toByteArray())
+    }
+
+    private val remote = TvRemote("127.0.0.1", secure = false, port = tv.localPort, wakePort = 1)
+
+    @After fun stop() = tv.close()
 
     @Test fun pairsAndWaitsForTheToken() {
         remote.showPin()
