@@ -28,12 +28,22 @@ class HomeWatcher : AccessibilityService() {
         if (now - lastLaunch < 800) return
         lastLaunch = now
         amazonUiOpen = false
-        startActivity(
-            Intent(this, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            ).putExtra(MainActivity.EXTRA_OPEN, "home")
-        )
+        bringHome()
+        // Amazon's home can draw a second time and land on top of ours. Check that we really ended up in front.
+        for (wait in longArrayOf(700, 1600, 3000)) handler.postDelayed({
+            if (!hearthInFront && launchedAt < now && System.currentTimeMillis() >= pausedUntil(this)) {
+                Diag.log(this, "still not in front after $wait ms, trying again"); bringHome()
+            }
+        }, wait)
     }
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun bringHome() = startActivity(
+        Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        ).putExtra(MainActivity.EXTRA_OPEN, "home")
+    )
 
     /**
      * Amazon's launcher package also hosts its own screens (Settings pages, the Appstore, app start-up
@@ -95,6 +105,8 @@ class HomeWatcher : AccessibilityService() {
                 "screensaver|ambient|photo|apps|library|manage|error|toast|popup|overlay|transition|splash|loading"
         )
 
+        /** True while our own screen is the one showing. */
+        @Volatile var hearthInFront = false
         @Volatile private var homePressedAt = 0L
         @Volatile private var launchedAt = 0L
         @Volatile private var amazonUiOpen = false
@@ -108,7 +120,7 @@ class HomeWatcher : AccessibilityService() {
         }
 
         /** Hearth is in front again. */
-        fun noteHearthShown() { HomeLink.foreground = ""; amazonUiOpen = false; launchedAt = 0L }
+        fun noteHearthShown() { hearthInFront = true; HomeLink.foreground = ""; amazonUiOpen = false; launchedAt = 0L }
 
         /** Live / Guide / TV buttons found on Fire TV and smart-TV remotes. */
         val GUIDE_KEYS = setOf(KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV, KeyEvent.KEYCODE_DVR, KeyEvent.KEYCODE_LAST_CHANNEL)

@@ -156,6 +156,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        HomeWatcher.hearthInFront = false
         santa.stop()
         ui.removeCallbacksAndMessages(null)
         panel.stop()         // never hold the video decoder while another app is on screen
