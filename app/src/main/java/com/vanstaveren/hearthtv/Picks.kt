@@ -23,6 +23,8 @@ object Picks {
     val SERVICES = listOf(
         Service("hulu", listOf("com.hulu.plus"), "Hulu", "https://www.hulu.com/"),
         Service("disney", listOf("com.disney.disneyplus"), "Disney+", "https://www.disneyplus.com/browse/"),
+        Service("peacock", listOf("com.peacock.peacockfiretv", "com.peacocktv.peacockandroid"), "Peacock", ""),
+        Service("max", listOf("com.wbd.stream", "com.hbo.hbonow"), "HBO Max", ""),
         Service("netflix", listOf("com.netflix.ninja"), "Netflix", "https://www.netflix.com/title/"),
         Service("tubi", listOf("com.tubitv"), "Tubi", "https://tubitv.com/"),
     )

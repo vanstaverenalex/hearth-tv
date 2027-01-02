@@ -15,14 +15,20 @@ def q(s, tries=5):
 print('ID kinds:', [(p['p'].split('/')[-1], p['l']) for p in q('''SELECT ?p ?l WHERE { ?p wikibase:propertyType wikibase:ExternalId; rdfs:label ?l. FILTER(lang(?l)="en") FILTER(REGEX(?l,"peacock|paramount\\\\+|hbo|^max |apple tv","i")) }''')])
 
 # app -> (property, least number of Wikipedias, link kind). First one found for an app wins.
-SERVICES = [('hulu', 'P6466', 5, 'movie'), ('hulu', 'P6467', 5, 'series'), ('disney', 'P13902', 5, ''), ('tubi', 'P7760', 8, 'movies'), ('tubi', 'P7761', 8, 'series'), ('netflix', 'P1874', 15, '')]
+SERVICES = [('hulu', 'P6466', 5, 'movie'), ('hulu', 'P6467', 5, 'series'), ('disney', 'P13902', 5, ''), ('tubi', 'P7760', 8, 'movies'), ('tubi', 'P7761', 8, 'series'), ('netflix', 'P1874', 10, ''), ('peacock', 'P11815', 5, 'url'), ('max', 'P8298', 8, 'url')]
+ADDRESS = {p['p'].split('/')[-1]: p['f'] for p in q('SELECT ?p ?f WHERE { VALUES ?p { wd:P11815 wd:P8298 } ?p wdt:P1630 ?f }')}
+print(ADDRESS)
+# Netflix drops most films it licenses within a year or two, so only what it made itself counts.
+OWN = {'netflix': '{ ?i wdt:P449 wd:Q907311 } UNION { ?i wdt:P750 wd:Q907311 } UNION { ?i wdt:P272 wd:Q907311 }'}
 items = {}
 for app, prop, least, kind in SERVICES:
-    rows = q(f'SELECT ?i ?x ?n WHERE {{ ?i wdt:{prop} ?x; wikibase:sitelinks ?n. FILTER(?n>={least}) }}')
+    rows = q(f'SELECT DISTINCT ?i ?x ?n WHERE {{ ?i wdt:{prop} ?x; wikibase:sitelinks ?n. {OWN.get(app, "")} FILTER(?n>={least}) }}')
     for r in rows:
         it = items.setdefault(r['i'].split('/')[-1], {'p': int(r['n']), 's': {}})
-        it['s'].setdefault(app, (kind + '/' if kind else '') + r['x'])
-    print(app, prop, len(rows), flush=True)
+        if kind == 'url':
+            if prop in ADDRESS: it['s'].setdefault(app, ADDRESS[prop].replace('$1', r['x']))
+        else: it['s'].setdefault(app, (kind + '/' if kind else '') + r['x'])
+    print(app, prop, len(rows), [r['x'] for r in rows[:3]], flush=True)
 
 def each(name, body, take):
     ids = list(items)
@@ -46,7 +52,7 @@ def critics(it, v):
 each('critics', '?i p:P444 ?s. ?s ps:P444 ?v; pq:P447 wd:Q105584.', critics)
 
 MOODS = {
-    'funny': r'comed|sitcom|parody|satire|humou?r|slapstick', 'scary': r'horror|slasher|ghost|vampire|zombie|monster', 'action': r'action|adventure|martial|spy|superhero|disaster|heist',
+    'funny': r'comed|sitcom|parody|satire|humou?r|slapstick', 'scary': r'horror|slasher|zombie', 'action': r'action|adventure|martial|spy|superhero|disaster|heist',
     'thriller': r'thriller|suspense|mystery|crime|noir|detective|police|whodunit|heist', 'romance': r'roman(ce|tic)', 'scifi': r'science fiction|sci-fi|cyberpunk|dystopia|space|time travel',
     'fantasy': r'fantasy|fairy|magic|sword', 'drama': r'drama|tragedy|coming-of-age', 'true': r'documentar|biograph|docu|true crime|based on .*(event|true)', 'family': r"famil|children|kids",
     'animated': r'animat|anime|cartoon', 'superhero': r'superhero', 'christmas': r'christmas|holiday', 'music': r'musical|music|concert', 'war': r'\bwar\b|military', 'western': r'western(?!-)', 'sports': r'sport', 'cooking': r'cook|food|culinary', 'reality': r'reality|game show|competition',
@@ -78,7 +84,7 @@ out.sort(key=lambda r: -r['p'])
 if len(out) < 1500: raise SystemExit(f'Only {len(out)} titles; keeping the old shelf.')
 json.dump({'made': int(time.time() * 1000), 'titles': out}, open('picks.json', 'w'), separators=(',', ':'), ensure_ascii=False)
 print(len(out), 'titles,', sum('c' in r for r in out), 'with critics,', sum('k' in r for r in out), 'for kids')
-for app in ('hulu', 'disney', 'tubi', 'netflix'): print(app, sum(app in r['s'] for r in out), [r['t'] for r in out if app in r['s']][:12])
+for app in ('hulu', 'disney', 'tubi', 'netflix', 'peacock', 'max'): print(app, sum(app in r['s'] for r in out), [r['t'] for r in out if app in r['s']][:12])
 for m in MOODS: print(m, sum(m in r['g'] for r in out), [r['t'] for r in out if m in r['g'] and 'netflix' not in r['s']][:8])
 print('kids:', [r['t'] for r in out if 'k' in r][:60])
 print(json.dumps(out[:3], ensure_ascii=False))

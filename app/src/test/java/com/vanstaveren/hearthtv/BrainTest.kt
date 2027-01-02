@@ -67,7 +67,7 @@ class BrainTest {
         Picks.Title("Airplane!", 1980, minutes = 88, rated = "PG", critics = 97, fame = 60, moods = setOf("funny"), on = mapOf("hulu" to "movie/p")),
         Picks.Title("The Bear", 2022, show = true, fame = 40, moods = setOf("funny", "drama"), on = mapOf("hulu" to "series/b")),
         Picks.Title("The Game", 1997, minutes = 129, rated = "R", critics = 77, fame = 50, moods = setOf("thriller"), on = mapOf("netflix" to "2")),
-        Picks.Title("Elsewhere Only", 2020, fame = 500, moods = setOf("funny"), on = mapOf("peacock" to "x")))
+        Picks.Title("Elsewhere Only", 2020, fame = 500, moods = setOf("funny"), on = mapOf("peacock" to "https://x")))
     private val full = Brain.World(world.apps, world.weather, world.lineup, emptySet(), shelf)
     private fun picks(q: String) = brain.ask(q, full).let { a -> assertEquals("$q -> ${a.say}", null, a.auto); a.items.map { it.title } }
     private fun plays(q: String, title: String) = assertEquals(q, title, (brain.ask(q, full).auto as? Brain.Act.Play)?.title)
