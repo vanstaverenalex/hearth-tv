@@ -106,7 +106,7 @@ object HomeLink {
                     Thread.sleep(1500)
                     continue
                 }
-                done = try { answer(id, true, onMain { act(s, c) }) } catch (e: Exception) { answer(id, false, e.message ?: "The TV couldn't do that.") }
+                done = try { answer(id, true, if (c.optString("do").startsWith("volume")) volume(s, c) else onMain { act(s, c) }) } catch (e: Exception) { answer(id, false, e.message ?: "The TV couldn't do that.") }
             } catch (_: InterruptedException) { return
             } catch (e: Exception) {
                 try { Thread.sleep(pause) } catch (_: InterruptedException) { return }
@@ -117,18 +117,35 @@ object HomeLink {
 
     private fun answer(id: Long, ok: Boolean, message: String) = JSONObject().put("id", id).put("ok", ok).put("message", message)
 
+    /**
+     * Runs on the link's own thread. The bedroom Toshiba ignores setStreamVolume without saying so, but follows
+     * adjustStreamVolume (that is how Mute works there), so move one notch at a time, like the remote does.
+     */
+    private fun volume(s: AccessibilityService, c: JSONObject): String {
+        val audio = s.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (audio.isVolumeFixed) throw IllegalStateException("This TV doesn't let apps change the volume.")
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        fun now() = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val before = now()
+        var to = if (c.getString("do") == "volume") Math.round(c.getInt("level").coerceIn(0, 100) * max / 100f)
+            else before + Math.round(c.getInt("by") * max / 100f)
+        if (c.has("by") && to == before) to += Integer.signum(c.getInt("by"))       // small steps always move it
+        to = to.coerceIn(0, max)
+        val way = if (to > before) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        repeat(Math.abs(to - before)) {
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, way, AudioManager.FLAG_SHOW_UI)
+            Thread.sleep(25)
+        }
+        if (to != before) Thread.sleep(300)
+        val after = now()
+        Diag.log(s, "link: volume $before -> $to of $max, now $after")
+        if (to != before && after == before) throw IllegalStateException("The TV didn't change its volume.")
+        return "Volume ${Math.round(after * 100f / max)}"
+    }
+
     /** Runs on the main thread. Returns what happened, or throws with a sentence for the family. */
     private fun act(s: AccessibilityService, c: JSONObject): String {
         val audio = s.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        fun set(percent: Int): String {
-            if (audio.isVolumeFixed) throw IllegalStateException("This TV doesn't let apps change the volume.")
-            val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-            var to = Math.round(percent.coerceIn(0, 100) * max / 100f)
-            if (c.has("by") && to == before) to += Integer.signum(c.getInt("by"))   // small steps always move it
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC, to.coerceIn(0, max), AudioManager.FLAG_SHOW_UI)
-            return "Volume ${Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max)}"
-        }
         return when (c.getString("do")) {
             "open" -> {
                 val pkg = c.getString("app")
@@ -148,8 +165,6 @@ object HomeLink {
                 "Vale is open"
             }
             "on" -> { wake(s); "On" }
-            "volume" -> set(c.getInt("level"))
-            "volume_step" -> set(Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max) + c.getInt("by"))
             "mute" -> {
                 if (audio.isVolumeFixed) throw IllegalStateException("This TV doesn't let apps change the volume.")
                 val on = c.optBoolean("on")
