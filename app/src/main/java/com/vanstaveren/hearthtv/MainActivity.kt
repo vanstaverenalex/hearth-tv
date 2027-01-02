@@ -999,11 +999,16 @@ class MainActivity : Activity() {
         if (HomeLink.name(this) != null) voiceWorker.execute { try { HomeLink.listen(this, false) } catch (_: Exception) {} }
     }
 
+    /** The phone went silent without saying goodbye. */
+    private val quiet = Runnable { heard("idle", "", emptyList()) }
+
     /** What the phone hears or Vale says, as it happens. False if we're not on screen to show it. */
     private fun heard(state: String, text: String, levels: List<Int>): Boolean {
         if (!resumed) return false
         if (page != Page.VALE) { if (state == "idle") return true; openVale() }
         wave.hear(levels)
+        ui.removeCallbacks(quiet)
+        if (state != "idle") ui.postDelayed(quiet, 20_000L)
         wave.state = when (state) { "listening" -> VoiceWave.State.LISTENING; "thinking" -> VoiceWave.State.THINKING; "speaking" -> VoiceWave.State.SPEAKING; else -> VoiceWave.State.READY }
         when (state) {
             "listening" -> voiceNote.text = text.ifBlank { "Listening" }

@@ -177,7 +177,7 @@ object HomeLink {
                 }
                 done = try { answer(id, true, when (c.optString("do")) {
                     "volume", "volume_step" -> volume(s, c)
-                    "key" -> press(s, c.getString("key"))
+                    "key" -> if (c.getString("key") == "home") onMain { act(s, JSONObject().put("do", "home")) } else press(s, c.getString("key"))
                     "talk" -> onMain { talk(c) }
                     "ask" -> onAsk?.invoke(c.getString("text")) ?: throw IllegalStateException("This TV doesn't know that one.")
                     "on" -> { remote.wake(); onMain { act(s, c) } }
@@ -289,7 +289,8 @@ object HomeLink {
         val list = JSONArray()
         for (a in apps) list.put(JSONObject().put("id", a.pkg).put("name", a.label))
         return JSONObject().put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT).put("apps", list)
-            .put("keys", JSONArray(if (fullRemote(ctx)) TvRemote.KEYS else WITHOUT_PIN))
+            .put("keys", JSONArray((if (fullRemote(ctx)) TvRemote.KEYS else WITHOUT_PIN) + "home"))
+            .put("can", JSONArray(listOf("ask", "talk")))
     }
 
     private fun token(ctx: Context): String = synchronized(this) {
