@@ -646,6 +646,8 @@ class MainActivity : Activity() {
         val name = HomeLink.name(this)
         if (name != null) {
             linkPage("Phone control", listOf(Line("Connected", "On your phone, this TV is called $name", "On"),
+                if (HomeLink.fullRemote(this)) Line("Full remote", "Arrows and OK on your phone work in every app", "On") { askPin() }
+                else Line("Full remote", "Use arrows and OK on your phone, in every app", "Set up") { askPin() },
                 Line("Remove it", "Open Vale on your phone and take this TV off there")))
             return
         }
@@ -663,6 +665,80 @@ class MainActivity : Activity() {
                 ui.postDelayed({ waitForPhone(turn, until) }, 3000)
             }
         }
+    }
+
+    // The TV shows a 4-digit PIN of its own (once); up and down change a digit, left and right move, OK sends it.
+
+    private val pin = IntArray(4)
+    private var pinAt = 0
+    private var pinBusy = false
+
+    private fun askPin() {
+        val turn = ++linkTurn
+        linkPage("Full remote", listOf(Line("Asking this TV for a PIN\u2026")))
+        listTitle.tag = PIN
+        HomeWatcher.noteLaunch(this, "", amazonUi = true)       // the PIN is Amazon's own screen: leave it be
+        linkWorker.execute {
+            val err = try { HomeLink.showPin(); null } catch (e: Exception) { Diag.log(this, "remote: no PIN: $e"); e }
+            runOnUiThread {
+                if (turn != linkTurn || listTitle.tag != PIN) return@runOnUiThread
+                if (err != null) { pinNote("This TV didn't show a PIN", "Press OK to try again"); return@runOnUiThread }
+                pin.fill(0); pinAt = 0; pinBusy = false
+                pinPage("Type the PIN this TV shows", "Up and down change a number, left and right move. Then press OK")
+            }
+        }
+    }
+
+    private fun pinNote(title: String, sub: String) { linkPage("Full remote", listOf(Line(title, sub) { askPin() })); listTitle.tag = PIN_NOTE }
+
+    private fun pinPage(title: String, sub: String) {
+        linkPage("", listOf(Line(title, sub)))
+        listTitle.tag = PIN_ENTRY
+        listTitle.look(104f, 600, 0f)
+        drawPin()
+    }
+
+    private fun drawPin() {
+        val t = android.text.SpannableString(pin.joinToString("  "))
+        t.setSpan(android.text.style.UnderlineSpan(), pinAt * 3, pinAt * 3 + 1, 0)
+        listTitle.text = t
+    }
+
+    private fun pinKey(code: Int): Boolean {
+        if (pinBusy) return code != KeyEvent.KEYCODE_BACK
+        when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> pin[pinAt] = (pin[pinAt] + 1) % 10
+            KeyEvent.KEYCODE_DPAD_DOWN -> pin[pinAt] = (pin[pinAt] + 9) % 10
+            KeyEvent.KEYCODE_DPAD_LEFT -> pinAt = maxOf(0, pinAt - 1)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> pinAt = minOf(3, pinAt + 1)
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> { pin[pinAt] = code - KeyEvent.KEYCODE_0; pinAt = minOf(3, pinAt + 1) }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { sendPin(); return true }
+            else -> return false
+        }
+        drawPin()
+        return true
+    }
+
+    private fun sendPin() {
+        pinBusy = true
+        val turn = linkTurn
+        listRows.set(listOf(Line("Checking the PIN\u2026", " ")))
+        linkWorker.execute {
+            val ok = try { HomeLink.usePin(this, pin.joinToString("")) } catch (e: Exception) { Diag.log(this, "remote: PIN failed: $e"); false }
+            runOnUiThread {
+                pinBusy = false
+                if (turn != linkTurn || listTitle.tag != PIN_ENTRY) return@runOnUiThread
+                if (ok) { toast("Your phone is a full remote now"); phoneControl() } else pinNote("That PIN didn't work", "Press OK to get a new one")
+            }
+        }
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (page == Page.LIST && listTitle.tag == PIN_ENTRY && e.keyCode != KeyEvent.KEYCODE_BACK) {
+            if (e.action == KeyEvent.ACTION_DOWN && (e.repeatCount == 0 || e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) && pinKey(e.keyCode)) return true
+            if (e.action == KeyEvent.ACTION_UP && e.keyCode in PIN_KEYS) return true
+        }
+        return super.dispatchKeyEvent(e)
     }
 
     private fun waitForPhone(turn: Int, until: Long) {
@@ -946,6 +1022,8 @@ class MainActivity : Activity() {
     companion object {
         private const val MAX_HOME = 6
         private const val LINK = "link"
+        private const val PIN = "pin"; private const val PIN_ENTRY = "pin-entry"; private const val PIN_NOTE = "pin-note"
+        private val PIN_KEYS = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)
         private val DEMO = listOf("com.hulu.plus" to "Hulu", "com.disney.disneyplus" to "Disney+", "com.amazon.firetv.youtube" to "YouTube",
             "com.tubitv" to "Tubi", "com.netflix.ninja" to "Netflix", "com.amazon.avod" to "Prime Video").map { AppEntry(it.first, null, it.second, true) }
         private val SHORT = SimpleDateFormat("h:mm", Locale.US)

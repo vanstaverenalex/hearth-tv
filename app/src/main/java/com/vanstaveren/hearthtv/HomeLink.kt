@@ -4,10 +4,12 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.view.KeyEvent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -62,6 +64,57 @@ object HomeLink {
         service?.let { start(it) }
     }
 
+    // ---- pressing buttons (see TvRemote). Arrows and OK need the one-time PIN; Back and play work without it.
+
+    private val remote = TvRemote("127.0.0.1")
+
+    fun fullRemote(ctx: Context) = prefs(ctx).getString("remote_token", null) != null
+
+    /** Shows the TV's PIN. Off the main thread; throws if this TV won't have us. */
+    fun showPin() = remote.showPin()
+
+    /** False when the PIN was wrong. Off the main thread. */
+    fun usePin(ctx: Context, pin: String): Boolean {
+        val t = remote.token(pin) ?: return false
+        prefs(ctx).edit().putString("remote_token", t).apply()
+        sendInfoAgain()
+        return true
+    }
+
+    @Volatile private var infoAt = 0L
+
+    /** Tell home base right away what this TV can do now, instead of within the hour. */
+    private fun sendInfoAgain() {
+        infoAt = 0L
+        conn?.let { c -> Thread { try { c.disconnect() } catch (_: Exception) {} }.start() }
+    }
+
+    private fun press(s: AccessibilityService, key: String): String {
+        if (key !in TvRemote.KEYS) throw IllegalStateException("This TV needs a newer Vale for that.")
+        prefs(s).getString("remote_token", null)?.let { t ->
+            try { remote.press(key, t); return "OK" } catch (e: TvRemote.Refused) {
+                Diag.log(s, "remote: $key refused: ${e.message}")
+                if (e.code == 401 || e.code == 403) { prefs(s).edit().remove("remote_token").apply(); infoAt = 0L }
+            } catch (e: java.io.IOException) { Diag.log(s, "remote: $key failed: $e") }
+        }
+        val audio = s.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        fun media(code: Int) { val t = SystemClock.uptimeMillis(); for (a in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) audio.dispatchMediaKeyEvent(KeyEvent(t, t, a, code, 0)) }
+        fun nudge(way: Int) = audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, way, AudioManager.FLAG_SHOW_UI)
+        when (key) {
+            "back" -> s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            "play" -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            "rewind" -> media(KeyEvent.KEYCODE_MEDIA_REWIND)
+            "forward" -> media(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            "volume_up" -> nudge(AudioManager.ADJUST_RAISE)
+            "volume_down" -> nudge(AudioManager.ADJUST_LOWER)
+            "mute" -> nudge(AudioManager.ADJUST_TOGGLE_MUTE)
+            else -> throw IllegalStateException("On the TV, open Settings, Phone control, Full remote.")
+        }
+        return "OK"
+    }
+
+    private val WITHOUT_PIN = listOf("back", "play", "rewind", "forward", "volume_up", "volume_down", "mute")
+
     // ---- the open line ----
 
     @Synchronized fun start(s: AccessibilityService) {
@@ -78,7 +131,6 @@ object HomeLink {
 
     private fun loop(s: AccessibilityService) {
         var done: JSONObject? = null
-        var infoAt = 0L
         var pause = 2_000L
         while (service === s && !Thread.currentThread().isInterrupted) {
             try {
@@ -106,7 +158,12 @@ object HomeLink {
                     Thread.sleep(1500)
                     continue
                 }
-                done = try { answer(id, true, if (c.optString("do").startsWith("volume")) volume(s, c) else onMain { act(s, c) }) } catch (e: Exception) { answer(id, false, e.message ?: "The TV couldn't do that.") }
+                done = try { answer(id, true, when (c.optString("do")) {
+                    "volume", "volume_step" -> volume(s, c)
+                    "key" -> press(s, c.getString("key"))
+                    "on" -> { remote.wake(); onMain { act(s, c) } }
+                    else -> onMain { act(s, c) }
+                }) } catch (e: Exception) { answer(id, false, e.message ?: "The TV couldn't do that.") }
             } catch (_: InterruptedException) { return
             } catch (e: Exception) {
                 try { Thread.sleep(pause) } catch (_: InterruptedException) { return }
@@ -137,6 +194,10 @@ object HomeLink {
             Thread.sleep(25)
         }
         if (to != before) Thread.sleep(300)
+        if (to != before && now() == before && fullRemote(s)) {      // the TV's own remote service moves the volume too
+            repeat(Math.abs(to - before).coerceAtMost(10)) { press(s, if (to > before) "volume_up" else "volume_down") }
+            return if (to > before) "Louder" else "Quieter"
+        }
         val after = now()
         Diag.log(s, "link: volume $before -> $to of $max, now $after")
         if (to != before && after == before) throw IllegalStateException("The TV didn't change its volume.")
@@ -209,6 +270,7 @@ object HomeLink {
         val list = JSONArray()
         for (a in apps) list.put(JSONObject().put("id", a.pkg).put("name", a.label))
         return JSONObject().put("model", Build.MODEL).put("sdk", Build.VERSION.SDK_INT).put("apps", list)
+            .put("keys", JSONArray(if (fullRemote(ctx)) TvRemote.KEYS else WITHOUT_PIN))
     }
 
     private fun token(ctx: Context): String = synchronized(this) {
